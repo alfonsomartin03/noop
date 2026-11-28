@@ -16,7 +16,7 @@ struct PhoneApp: App {
         WindowGroup {
             PhoneHomeView().environmentObject(sync).environmentObject(collector)
                 .onAppear {
-                    collector.onDataSaved = { Task { await sync.load() } }
+                    collector.onDataSaved = { sync.loadSoon() }
                     // After each strap download, hand the data to the Mac if one is paired (and reachable).
                     collector.onDownloadFinished = { Task { if !sync.macs.isEmpty { await sync.syncNow() } } }
                 }
@@ -54,6 +54,14 @@ final class PhoneSyncModel: ObservableObject {
     init() {
         macs = (try? trust.peers()) ?? []
         lastSync = UserDefaults.standard.object(forKey: Self.lastSyncKey) as? Date
+    }
+
+    private var loadScheduled = false
+    /// A download saves many chunks a second: refresh the status at most every two seconds.
+    func loadSoon() {
+        guard !loadScheduled else { return }
+        loadScheduled = true
+        Task { try? await Task.sleep(nanoseconds: 2_000_000_000); loadScheduled = false; await load() }
     }
 
     func load() async {

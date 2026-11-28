@@ -143,6 +143,10 @@ final class OutboxStoreTests: XCTestCase {
                                             archive: SyncArchiveRef(archiveId: "a", generation: 1))
         p = try await store.outboxPending()
         XCTAssertEqual(p, OutboxPending(batches: 0, rows: 1, oldestTs: 12))
+        // Deleting the confirmed batch leaves the count right (its newest row may stay, already claimed).
+        try await store.deleteOutboxBatch(sequence: m.sequence, now: Date().addingTimeInterval(10), grace: 0)
+        p = try await store.outboxPending()
+        XCTAssertEqual(p, OutboxPending(batches: 0, rows: 1, oldestTs: 12))
     }
 
     func testDurableWriteRestoresSettingsAndRollsBackOnFailure() async throws {

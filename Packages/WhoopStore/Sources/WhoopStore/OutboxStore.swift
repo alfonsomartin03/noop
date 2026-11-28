@@ -40,7 +40,7 @@ public struct OutboxBatchContents {
 public struct OutboxPending: Equatable, Sendable {
     public let batches: Int
     public let rows: Int
-    /// Strap time of the oldest unconfirmed heart-rate record.
+    /// Strap time of the first unconfirmed heart-rate record.
     public let oldestTs: Int?
     public init(batches: Int, rows: Int, oldestTs: Int?) { self.batches = batches; self.rows = rows; self.oldestTs = oldestTs }
     /// Rough size, from the 2026-11-27 measurement: 18.9 MB for 304,979 rows a day (62 bytes a row with indexes).
@@ -199,26 +199,26 @@ extension WhoopStore {
         }
     }
 
-    /// Everything the Mac has not confirmed yet: unreceipted batches plus rows no batch has claimed.
+    /// Everything the Mac has not confirmed yet: unreceipted batches plus rows no batch has claimed. Counted from rowid
+    /// ranges (rows are only ever inserted, so ranges have no holes before deletion), never by scanning: this runs
+    /// during downloads, over a backlog that can be millions of rows.
     public func outboxPending() async throws -> OutboxPending {
-        let unbatched = try await unbatchedRowCount()
-        return try syncRead { db in
-            let metas = try Row.fetchAll(db, sql: "SELECT * FROM syncOutbox WHERE receiptedAt IS NULL").map(Self.meta)
-            var rows = unbatched
-            var oldest: Int?
+        try syncRead { db in
+            let metas = try Row.fetchAll(db, sql: "SELECT * FROM syncOutbox WHERE receiptedAt IS NULL ORDER BY sequence").map(Self.meta)
             let last = try Row.fetchOne(db, sql: "SELECT rangesJSON FROM syncOutbox ORDER BY sequence DESC LIMIT 1")
             let lastRanges: [String: OutboxRange] = try last.map { try Self.decodeRanges($0["rangesJSON"]) } ?? [:]
+            var rows = 0
+            var oldest: Int?
             for t in Self.outboxTables {
-                for m in metas {
-                    guard let r = m.ranges[t] else { continue }
-                    rows += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(t) WHERE rowid BETWEEN ? AND ?",
-                                             arguments: [r.lo, r.hi]) ?? 0
-                }
-                // HR is in every history record and stored in time order per download, so it dates the backlog.
-                guard t == "hrSample" else { continue }
+                // Cheap check first: most tables without new rows are simply empty.
+                guard let top = try Int64.fetchOne(db, sql: "SELECT MAX(rowid) FROM \(t)") else { continue }
                 let unclaimed = try Self.claimedHigh(db, table: t, latest: lastRanges[t]) + 1
+                rows += Int(max(0, top - unclaimed + 1))
+                for m in metas { if let r = m.ranges[t] { rows += Int(r.hi - r.lo + 1) } }
+                // HR is in every history record and arrives oldest first, so its first waiting row dates the backlog.
+                guard t == "hrSample" else { continue }
                 let lo = metas.compactMap { $0.ranges[t]?.lo }.min() ?? unclaimed
-                oldest = try Int.fetchOne(db, sql: "SELECT MIN(ts) FROM hrSample WHERE rowid >= ?", arguments: [lo])
+                oldest = try Int.fetchOne(db, sql: "SELECT ts FROM hrSample WHERE rowid >= ? ORDER BY rowid LIMIT 1", arguments: [lo])
             }
             return OutboxPending(batches: metas.count, rows: rows, oldestTs: oldest)
         }
