@@ -8,7 +8,7 @@
                   ↑            │ deleted after the Mac's receipt          │
                   └──── daily scores and summaries, cached for display ───┘
 
-**Roadmap:** [Sprint 2](DATA_FUNCTIONALITY.md) → [Sprint 3, first round trip](SPRINT_3_PHONE_MAC.md) → this plan. **Planning only:** no iPhone app, sync or phone cleanup exists yet. The shared packages build for iOS (floor iOS 17, 2026-11-27). Current status lives in [AGENTS.md](../../AGENTS.md).
+**Roadmap:** [Sprint 2](DATA_FUNCTIONALITY.md) → [Sprint 3, first round trip](SPRINT_3_PHONE_MAC.md) → this plan. **Built and tested in software (2026-11-28), not yet run on a real iPhone or strap.** Current status lives in [AGENTS.md](../../AGENTS.md).
 
 ## GitHub tracking
 
@@ -134,7 +134,7 @@ The shared packages (WhoopProtocol, WhoopStore, StrandAnalytics, StrandImport, S
 
 Acceptance: tests for lost replies, duplicates, out-of-order and late batches, interrupted transactions, disk full, incompatible versions and archive-generation changes. Phone deletion stays disabled.
 
-*2026-11-27, Mac side done:* the outbox holds decoded rows (owner choice). `StrandSync` defines the versioned, digested envelope and `MacArchiveIngestor`; `WhoopStore` v20 stores receipts with the archive identity and writes rows + receipt in one transaction. Covered by tests: lost reply, replay, digest mismatch, taken sequence, rollback before the receipt, raw-archive failure, out-of-order/late batches, version refusal, generation bump. *Phone side done the same day:* `OutboxStore` (v21) claims row ranges into numbered batches (sequence persisted, rebuilt identically after a crash) and `PhoneOutbox` sends pending batches oldest first and keeps each until a matching receipt; batches carry R–R within-second positions. Tested end to end over an in-memory transport (lost reply, Mac unreachable, foreign receipt, crash after cut). Left for #77: disk-full on the phone and wiring collection into the outbox (with #78); the network transport is #79.
+*2026-11-27, Mac side done:* the outbox holds decoded rows (owner choice). `StrandSync` defines the versioned, digested envelope and `MacArchiveIngestor`; `WhoopStore` v20 stores receipts with the archive identity and writes rows + receipt in one transaction. Covered by tests: lost reply, replay, digest mismatch, taken sequence, rollback before the receipt, raw-archive failure, out-of-order/late batches, version refusal, generation bump. *Phone side done the same day:* `OutboxStore` (v21) claims row ranges into numbered batches (sequence persisted, rebuilt identically after a crash) and `PhoneOutbox` sends pending batches oldest first and keeps each until a matching receipt; batches carry R–R within-second positions. Tested end to end over an in-memory transport (lost reply, Mac unreachable, foreign receipt, crash after cut). *2026-11-28:* disk-full on both sides is tested (whole insert refused, nothing stored lost, batch kept until the Mac has space); receipts and batch numbers are committed durably before they are sent.
 
 ### 3. iPhone collector and score display (#78)
 
@@ -180,12 +180,15 @@ Acceptance: crash before/after commit, receipt and deletion; full disks; long Ma
 
 *2026-11-27, done in code (not on hardware):* the phone deletes a batch's rows only when its receipt comes from the archive it trusts now (id and generation) and 48 h have passed since; one transaction per batch; each table keeps its newest row so rowids never restart below the outbox; freed pages are reused and the WAL truncated. Importing a backup on the Mac starts a new (time-based) generation at the next launch; the phone then re-sends every batch it still holds and flags already-deleted spans as "may be missing on your Mac". A replay to a restored Mac is re-stamped with the current generation. Phone Settings shows storage, waiting batches, last confirmation, free space and any possibly-missing spans; the home strip warns below 500 MB free.
 
+*2026-11-28:* undecoded-history files are deleted from the phone once their lines are queued; the phone's data is excluded from iCloud/Finder backups; after importing a backup the Mac starts its new generation before it answers any phone; an interrupted or unanswered sync times out and resumes. Full disks, cut-off uploads and phone reinstall are tested. Left: the hardware cycle.
+
 ### Operating notes
 
 - **Mac away for days:** the phone keeps everything unconfirmed (about 20 MB/day). Nothing is deleted without a current receipt. Below 500 MB free the phone warns that collection is at risk.
 - **Back up the Mac:** two days after the Mac confirms data, the phone deletes its copy and the Mac holds the only one. Use Settings ▸ Data ▸ Back up regularly.
 - **Restore a Mac backup:** import it in Settings ▸ Data and relaunch. NOOP starts a new sync generation; on the next sync the phone re-sends what it still has. Anything the phone had already deleted and the backup lacks is listed on the phone as "may be missing on your Mac". Restoring by copying files in Finder skips this: use the import.
 - **Replace the Mac:** set up NOOP, restore your backup, turn on the receiver, and pair the phone again (forget the old Mac on the phone). The new archive counts as a different archive: the phone re-sends what it holds.
+- **Restore the iPhone from a backup:** NOOP data is not in iCloud or Finder backups, so the app starts empty and fetches its scores again from the Mac. Pair again if asked.
 - **Replace or reinstall the phone:** unsent data on the old phone is lost unless it syncs first. Sync, then pair the new phone (Forget the old one on the Mac). The strap must be paired to the new phone.
 - **Reset trust:** forget the device on both sides (Mac: Settings ▸ iPhone sync ▸ Forget; phone: swipe the Mac in Settings), then pair again with the code.
 - **Return to Mac collection:** sync the phone, stop collecting on it, turn off companion mode on the Mac, and pair the strap with the Mac again. Neither device takes over the strap on its own.

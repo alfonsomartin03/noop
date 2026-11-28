@@ -23,6 +23,12 @@ enum LaunchMode {
     #else
     static let diagnostics = false
     #endif
+    /// The live R–R evidence archive. Never on the iPhone, which keeps raw data only until the Mac has it (#81).
+    #if os(macOS)
+    static let evidenceArchive = diagnostics
+    #else
+    static let evidenceArchive = false
+    #endif
     /// `NOOP_FIXTURE_STORE=<path to a database COPY>` opens that file instead of the live store and keeps Bluetooth off,
     /// so screens can be inspected and timed without touching the strap. Opening a store can migrate it: never point
     /// this at the live database. Diagnostic builds only.

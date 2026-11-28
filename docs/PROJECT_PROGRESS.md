@@ -56,7 +56,7 @@ The strap-research program ([issue #25](https://github.com/alfonsomartin03/noop/
 
 ## Planned sprint
 
-[The iPhone collection and local Mac archive sprint](sprints/PHONE_MAC_ARCHIVE.md) makes the iPhone a temporary collector and display: it downloads from the strap, holds data until the Mac confirms receipt, then deletes it, and shows the scores the Mac sends back. The Mac keeps everything and does all scoring. Planning only: the shared packages build for iOS, but there is no iOS app, sync or phone cleanup yet. Installation and the outbox storage budget are the first gates.
+[The iPhone collection and local Mac archive sprint](sprints/PHONE_MAC_ARCHIVE.md) makes the iPhone a temporary collector and display: it downloads from the strap, holds data until the Mac confirms receipt, then deletes it, and shows the scores the Mac sends back. The Mac keeps everything and does all scoring. The iPhone app, sync, score display and phone cleanup are built and tested in software and the simulator (2026-11-28). Nothing has run on a real iPhone or collected from a strap through the phone yet; installing it and that first hardware cycle are the next gates.
 
 ## How to read project claims
 

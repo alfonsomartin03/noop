@@ -1,13 +1,13 @@
 import SwiftUI
 import CoreBluetooth
+import Network
 import WhoopProtocol
 import WhoopStore
 import StrandSync
 import StrandDesign
 
 /// NOOP iPhone app (#76–#79): pairs with the user's Mac, sends whatever the outbox holds, and shows the scores the Mac
-/// sends back (cached for offline). It does NOT collect from the strap yet: switching the strap to the phone is an
-/// owner-coordinated step (#78), so the outbox stays empty until then.
+/// sends back (cached for offline). It collects from the strap only after the user taps Collect (#78).
 @main
 struct PhoneApp: App {
     @StateObject private var sync = PhoneSyncModel()
@@ -16,7 +16,7 @@ struct PhoneApp: App {
         WindowGroup {
             PhoneHomeView().environmentObject(sync).environmentObject(collector)
                 .onAppear {
-                    collector.onDataSaved = { Task { await sync.load() } }
+                    collector.onDataSaved = { sync.loadSoon() }
                     // After each strap download, hand the data to the Mac if one is paired (and reachable).
                     collector.onDownloadFinished = { Task { if !sync.macs.isEmpty { await sync.syncNow() } } }
                 }
@@ -32,8 +32,13 @@ final class PhoneSyncModel: ObservableObject {
     @Published var busy = false
     @Published var message: String?
     @Published var scores: [DailySummary] = []
-    @Published var pending = 0
-    @Published var lastSync: Date?
+    @Published var pending = OutboxPending(batches: 0, rows: 0, oldestTs: nil)
+    /// Last pass in which everything was sent and scores were fetched; kept across launches.
+    @Published var lastSync: Date? { didSet { UserDefaults.standard.set(lastSync, forKey: Self.lastSyncKey) } }
+    /// Why the latest pass did not finish; nil after a good one.
+    @Published var syncError: String?
+    static let lastSyncKey = "noop.sync.lastSyncAt"
+    private var syncAgain = false
     @Published var storage: PhoneStorage?
     /// Free space on the phone (bytes), for the low-space warning.
     @Published var freeBytes: Int64?
@@ -46,69 +51,90 @@ final class PhoneSyncModel: ObservableObject {
     private var store: WhoopStore?
     private var client: PhoneSyncClient?
 
-    init() { macs = (try? trust.peers()) ?? [] }
+    init() {
+        macs = (try? trust.peers()) ?? []
+        lastSync = UserDefaults.standard.object(forKey: Self.lastSyncKey) as? Date
+    }
+
+    private var loadScheduled = false
+    /// A download saves many chunks a second: refresh the status at most every two seconds.
+    func loadSoon() {
+        guard !loadScheduled else { return }
+        loadScheduled = true
+        Task { try? await Task.sleep(nanoseconds: 2_000_000_000); loadScheduled = false; await load() }
+    }
 
     func load() async {
         do {
             let s = try await openStore()
             scores = try await s.cachedSummaries().reversed()
-            pending = try await s.pendingOutboxBatches().count
+            pending = try await s.outboxPending()
             storage = try await s.phoneStorage()
             freeBytes = (try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(
                 forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
-        } catch { message = "Could not open local storage: \(error.localizedDescription)" }
+        } catch { syncError = "Could not open local storage: \(error.localizedDescription)" }
     }
 
     func pair() async {
         guard let c = makeClient() else { return }
         busy = true; defer { busy = false }
+        syncError = nil
         do {
             let mac = try await c.pair(phoneName: UIDevice.current.name) { code in await self.ask(code) }
             macs = (try? trust.peers()) ?? []
             message = "Paired with \(mac.name)."
+            syncError = nil
         } catch {
-            message = "Pairing didn't finish. Turn on “Pair iPhone” on the Mac and try again."
+            message = "Pairing didn't finish. Turn on “Pair iPhone” on the Mac and try again. (\(ChannelError.describe(error)))"
         }
         pairingCode = nil
     }
 
     func syncNow() async {
-        guard let c = makeClient() else { return }
+        // One pass at a time. Data saved meanwhile (a download that just finished) goes in the next one.
+        guard !busy else { syncAgain = true; return }
+        repeat { syncAgain = false; await syncPass() } while syncAgain && syncError == nil
+    }
+
+    private func syncPass() async {
+        guard let c = makeClient() else { syncError = message; return }
         busy = true; defer { busy = false }
         do {
             let s = try await openStore()
             try await UndecodedForwarder.forward(into: s)
             let outbox = PhoneOutbox(store: s)
             let r = try await outbox.sync(over: c)
-            let changed = try await c.refreshScores(into: s)
-            // Free space held by data the Mac confirmed more than two days ago (#81).
-            try await outbox.cleanUp()
-            lastSync = Date()
-            if r.requeued > 0 {
-                message = "Your Mac's archive was restored or replaced; \(r.requeued) batch\(r.requeued == 1 ? " was" : "es were") sent again."
-            } else {
-                message = r.stoppedAt == nil ? "Up to date. \(changed) day\(changed == 1 ? "" : "s") updated."
-                                             : "Couldn't send everything; it stays on this iPhone until the next try."
+            if r.stoppedAt != nil {
+                syncError = "Couldn't send everything; it stays on this iPhone (\(r.stopReason ?? "no reply"))"
             }
+            // Scores are worth fetching even when an upload was refused, unless the Mac can't be reached at all.
+            let changed = try await c.refreshScores(into: s)
+            if r.stoppedAt == nil {
+                syncError = nil
+                lastSync = Date()
+                message = r.requeued > 0
+                    ? "Your Mac's archive was restored or replaced; \(r.requeued) batch\(r.requeued == 1 ? " was" : "es were") sent again."
+                    : "Up to date. \(changed) day\(changed == 1 ? "" : "s") updated."
+            } else {
+                message = syncError
+            }
+            // Free space held by data the Mac confirmed more than two days ago (#81). Not a sync failure if it can't.
+            do { try await outbox.cleanUp() } catch { message = "Sent, but old data couldn't be deleted yet (\(error.localizedDescription))" }
+        } catch let error as ChannelError {
+            fail("Couldn't reach your Mac. Is NOOP open with “Receive from iPhone” on? (\(ChannelError.describe(error)))")
+        } catch let error as NWError {
+            fail("Couldn't reach your Mac. Is NOOP open with “Receive from iPhone” on? (\(error.localizedDescription))")
         } catch {
-            message = "Couldn't reach your Mac. Is NOOP open with “Receive from iPhone” on? (\(Self.reason(error)))"
+            fail("Sync stopped: \(error.localizedDescription)")
         }
         c.disconnect()
         await load()
     }
 
-    /// A short technical reason for the status line.
-    static func reason(_ error: Error) -> String {
-        if let c = error as? ChannelError {
-            switch c {
-            case .unknownPeer: return "this iPhone or Mac isn't paired"
-            case .remote(let m): return m
-            case .closed: return "connection closed"
-            default: return "\(c)"
-            }
-        }
-        return error.localizedDescription
-    }
+    /// Pairing messages must not hide behind an older sync error.
+    var notice: String? { syncError ?? message }
+
+    private func fail(_ text: String) { syncError = text; message = text }
 
     func forget(_ mac: TrustedPeer) {
         try? trust.revoke(publicKey: mac.publicKey)
@@ -131,8 +157,17 @@ final class PhoneSyncModel: ObservableObject {
         } catch { message = "Keychain unavailable: \(error.localizedDescription)"; return nil }
     }
 
+    /// Strap data and scores stay on this iPhone and the Mac: no iCloud or Finder backup. It also keeps a restored iPhone
+    /// from resuming an old outbox, whose batch numbers the Mac has already seen with other contents.
+    static func excludeFromBackup() {
+        guard var dir = try? URL(fileURLWithPath: StorePaths.defaultDatabasePath()).deletingLastPathComponent() else { return }
+        var v = URLResourceValues(); v.isExcludedFromBackup = true
+        try? dir.setResourceValues(v)
+    }
+
     private func openStore() async throws -> WhoopStore {
         if let store { return store }
+        Self.excludeFromBackup()
         // The same file the strap collector writes (StorePaths); it is this phone's outbox.
         let s = try await WhoopStore(path: try StorePaths.defaultDatabasePath())
         store = s
@@ -172,6 +207,9 @@ struct PhoneHomeView: View {
                                  message: sync.macs.isEmpty ? "Pair with your Mac to see the scores it calculates."
                                                             : "They appear here after your Mac has scored a day. Pull down to sync.")
                 } else {
+                    if let n = dayNote {
+                        Text(n).font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
+                    }
                     recoveryCard
                     sleepCard
                     strainCard
@@ -270,16 +308,38 @@ struct PhoneHomeView: View {
     }
 
     private var syncDetail: String {
-        if let m = sync.message, sync.busy == false, sync.lastSync == nil { return m }
         if let free = sync.freeBytes, free < PhoneSyncModel.lowSpaceBytes {
             return "iPhone almost full: collection is at risk until your Mac takes the data"
         }
+        if sync.macs.isEmpty { return "Tap Pair to connect" }
         if let lost = sync.storage?.possiblyLost, !lost.isEmpty { return "Some data may be missing on your Mac — see Settings" }
         var parts: [String] = []
-        if let last = sync.lastSync { parts.append("Synced \(last.formatted(date: .omitted, time: .shortened))") }
-        if sync.pending > 0 { parts.append("\(sync.pending) batch\(sync.pending == 1 ? "" : "es") waiting") }
-        if parts.isEmpty { return sync.macs.isEmpty ? "Tap Pair to connect" : "Pull down or tap Sync" }
-        return parts.joined(separator: " · ")
+        if sync.syncError != nil, !sync.busy { parts.append("Last try failed — see Settings") }
+        if let last = sync.lastSync { parts.append("Synced \(Self.when(last))") }
+        if let w = Self.waiting(sync.pending) { parts.append("\(w) waiting") }
+        return parts.isEmpty ? "Pull down or tap Sync" : parts.joined(separator: " · ")
+    }
+
+    /// "3:10 PM" today, "Nov 25, 3:10 PM" before: an old sync must not look like today's.
+    static func when(_ d: Date, now: Date = Date()) -> String {
+        Calendar.current.isDate(d, inSameDayAs: now) ? d.formatted(date: .omitted, time: .shortened)
+            : d.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
+
+    /// What the Mac has not confirmed, as a size; nil when nothing waits.
+    static func waiting(_ p: OutboxPending) -> String? {
+        guard p.rows > 0 else { return nil }
+        return "about \(ByteCountFormatter.string(fromByteCount: Int64(p.estimatedBytes), countStyle: .file))"
+    }
+
+    /// Names the day on screen whenever it isn't a finished, current day: older, in progress, or without scores.
+    private var dayNote: String? {
+        let today = PhoneWeekStrip.string(Date())
+        let name = ScoreHistory.noon(activeDay).map { $0.formatted(.dateTime.weekday(.wide).day().month(.wide)) } ?? activeDay
+        if active == nil { return "\(name): not scored by your Mac yet" }
+        if activeDay == today { return "Today so far, as of the Mac's last scoring" }
+        if selectedDay == nil { return "Latest scores are from \(name)" }
+        return name
     }
 
     // MARK: score cards (same layout language as the Mac's Overview)
@@ -481,7 +541,7 @@ struct PhoneSettingsView: View {
                         LabeledContent(mac.name, value: "key \(DeviceIdentity.fingerprint(mac.publicKey))")
                             .swipeActions { Button("Forget", role: .destructive) { sync.forget(mac) } }
                     }
-                    if let m = sync.message { Text(m).font(.footnote).foregroundStyle(.secondary) }
+                    if let m = sync.notice { Text(m).font(.footnote).foregroundStyle(.secondary) }
                 } header: {
                     Text("Your Mac")
                 } footer: {
@@ -490,7 +550,11 @@ struct PhoneSettingsView: View {
                 Section {
                     if let st = sync.storage {
                         LabeledContent("NOOP data on this iPhone", value: ByteCountFormatter.string(fromByteCount: Int64(st.databaseBytes), countStyle: .file))
-                        LabeledContent("Waiting to send", value: "\(st.pendingBatches) batch\(st.pendingBatches == 1 ? "" : "es")")
+                        LabeledContent("Waiting for your Mac", value: sync.pending.rows == 0 ? "Nothing"
+                            : "\(sync.pending.rows.formatted()) records, \(PhoneHomeView.waiting(sync.pending) ?? "")")
+                        if let t = sync.pending.oldestTs {
+                            LabeledContent("Oldest waiting", value: Date(timeIntervalSince1970: TimeInterval(t)).formatted(date: .abbreviated, time: .shortened))
+                        }
                         LabeledContent("Confirmed, deleted after 2 days", value: "\(st.waitingToDelete)")
                         if let last = st.lastReceiptAt {
                             LabeledContent("Mac last confirmed", value: Date(timeIntervalSince1970: TimeInterval(last)).formatted(date: .abbreviated, time: .shortened))

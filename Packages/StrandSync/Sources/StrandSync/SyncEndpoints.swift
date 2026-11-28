@@ -28,6 +28,8 @@ public final class MacSyncEndpoint {
     private let lock = NSLock()
 
     public static let pageSize = 400
+    /// How long a connection may take to finish its handshake (tests shorten it).
+    var handshakeTimeout: TimeInterval = 15
 
     public init(identity: DeviceIdentity, trust: TrustStore, ingestor: MacArchiveIngestor, macName: String,
                 summaryDeviceId: String = "my-whoop-noop", confirmPairing: @escaping (String) async -> Bool) {
@@ -52,9 +54,11 @@ public final class MacSyncEndpoint {
     /// Handles one connection until it closes. Never throws: failures end the connection.
     public func serve(_ stream: ByteStream) async {
         let pairingWindow = openWindow
-        guard let session = try? await Handshake.respond(on: stream, identity: identity, accept: { key in
-            self.trust.isTrusted(key) || pairingWindow != nil
-        }) else { return }
+        guard let session = try? await withDeadline(handshakeTimeout, expire: { stream.close() }, {
+            try await Handshake.respond(on: stream, identity: identity, accept: { key in
+                self.trust.isTrusted(key) || pairingWindow != nil
+            })
+        }) else { stream.close(); return }
         defer { session.close() }
         if !trust.isTrusted(session.peerKey) {
             guard let w = pairingWindow, w.take(), await pair(session) else { return }
@@ -94,7 +98,10 @@ public final class MacSyncEndpoint {
         guard await confirmPairing(session.pairingCode) else {
             try? await session.send(.error, Data("pairing declined on the Mac".utf8)); return false
         }
-        guard let (type, body) = try? await session.receive(), type == .pairConfirm else { return false }
+        // Not trusted yet: only a short confirmation is expected, soon after this Mac's own.
+        guard let (type, body) = try? await withDeadline(150, expire: { session.close() }, {
+            try await session.receive(max: Frame.maxHandshake)
+        }), type == .pairConfirm else { return false }
         let name = String(decoding: body, as: UTF8.self)
         do {
             let peer = TrustedPeer(publicKey: session.peerKey, name: name.isEmpty ? "iPhone" : name,
@@ -115,20 +122,35 @@ public final class PhoneSyncClient: SyncTransport {
     let identity: DeviceIdentity
     let trust: TrustStore
     let connect: () async throws -> ByteStream
+    let handshakeTimeout: TimeInterval
+    /// How long one upload or summary request may take, reply included.
+    let requestTimeout: TimeInterval
     private var session: SecureSession?
 
-    public init(identity: DeviceIdentity, trust: TrustStore, connect: @escaping () async throws -> ByteStream) {
+    public init(identity: DeviceIdentity, trust: TrustStore, handshakeTimeout: TimeInterval = 15,
+                requestTimeout: TimeInterval = 120, connect: @escaping () async throws -> ByteStream) {
         self.identity = identity; self.trust = trust; self.connect = connect
+        self.handshakeTimeout = handshakeTimeout; self.requestTimeout = requestTimeout
+    }
+
+    private func open(accept: @escaping (Data) -> Bool) async throws -> SecureSession {
+        let stream = try await connect()
+        do {
+            return try await withDeadline(handshakeTimeout, expire: { stream.close() }) {
+                try await Handshake.initiate(on: stream, identity: identity, accept: accept)
+            }
+        } catch { stream.close(); throw error }
     }
 
     /// Pairs with the Mac at the other end of `connect`. `confirm` shows the code on the phone and returns the user's
     /// answer; the Mac's user must confirm the same code. Returns the pinned Mac.
     public func pair(phoneName: String, confirm: (String) async -> Bool) async throws -> TrustedPeer {
-        let s = try await Handshake.initiate(on: try await connect(), identity: identity, accept: { _ in true })
+        let s = try await open(accept: { _ in true })
         defer { s.close() }
         guard await confirm(s.pairingCode) else { throw ChannelError.pairingRefused }
         try await s.send(.pairConfirm, Data(phoneName.utf8))
-        let (type, body) = try await s.receive()
+        // The Mac's user may still be comparing the codes (its window is 120 s).
+        let (type, body) = try await withDeadline(150, expire: { s.close() }) { try await s.receive() }
         guard type == .pairConfirm else { throw ChannelError.pairingRefused }
         let mac = TrustedPeer(publicKey: s.peerKey, name: String(decoding: body, as: UTF8.self),
                               pairedAt: Int(Date().timeIntervalSince1970))
@@ -160,8 +182,10 @@ public final class PhoneSyncClient: SyncTransport {
     private func request(_ type: RecordType, _ body: Data) async throws -> Data {
         do {
             let s = try await currentSession()
-            try await s.send(type, body)
-            let (reply, data) = try await s.receive()
+            let (reply, data) = try await withDeadline(requestTimeout, expire: { s.close() }) {
+                try await s.send(type, body)
+                return try await s.receive()
+            }
             guard reply == type else { throw ChannelError.authenticationFailed }
             return data
         } catch {
@@ -174,8 +198,7 @@ public final class PhoneSyncClient: SyncTransport {
 
     private func currentSession() async throws -> SecureSession {
         if let session { return session }
-        let s = try await Handshake.initiate(on: try await connect(), identity: identity,
-                                             accept: { self.trust.isTrusted($0) })
+        let s = try await open(accept: { self.trust.isTrusted($0) })
         session = s
         return s
     }

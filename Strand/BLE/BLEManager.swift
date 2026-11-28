@@ -1656,7 +1656,7 @@ extension BLEManager {
     /// Counts what each realtime packet carries and, once a session shows intervals, archives its frames (with the 5
     /// minutes before) for `Tools/whoop_re/live_rr_audit.py`. Never sends anything; nothing reads the archive in-app.
     fileprivate func noteRealtimeEvidence(_ rt: Whoop5Realtime, frame: [UInt8]) {
-        guard LaunchMode.diagnostics else { return }
+        guard LaunchMode.evidenceArchive else { return }
         if realtimeTally.startsNewSession(rt) { endRealtimeEvidenceSession() }
         realtimeTally.add(rt, frameLength: frame.count)
         realtimeRecent.append((frame, Int(rt.timestamp)))

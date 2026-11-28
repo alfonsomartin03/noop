@@ -1,4 +1,5 @@
 import XCTest
+import GRDB
 import WhoopProtocol
 @testable import WhoopStore
 
@@ -123,5 +124,91 @@ final class OutboxStoreTests: XCTestCase {
         XCTAssertEqual(m?.sequence, 2)
         let c = try await reopened.outboxBatch(sequence: 2)
         XCTAssertEqual(c.streams.hr.map(\.ts), [2])
+    }
+
+    // MARK: status, durability, disk full
+
+    func testPendingCountsRowsNoBatchHasClaimedYet() async throws {
+        let store = try await WhoopStore.inMemory()
+        var p = try await store.outboxPending()
+        XCTAssertEqual(p, OutboxPending(batches: 0, rows: 0, oldestTs: nil))
+        try await store.insert(Streams(hr: [HRSample(ts: 10, bpm: 60), HRSample(ts: 11, bpm: 60)]), deviceId: "my-whoop")
+        p = try await store.outboxPending()
+        XCTAssertEqual(p, OutboxPending(batches: 0, rows: 2, oldestTs: 10))
+        let m = try await store.cutOutboxBatch(deviceId: "my-whoop")!
+        try await store.insert(hr(12), deviceId: "my-whoop")
+        p = try await store.outboxPending()
+        XCTAssertEqual(p, OutboxPending(batches: 1, rows: 3, oldestTs: 10))
+        try await store.recordOutboxReceipt(sequence: m.sequence, receiptJSON: "{}",
+                                            archive: SyncArchiveRef(archiveId: "a", generation: 1))
+        p = try await store.outboxPending()
+        XCTAssertEqual(p, OutboxPending(batches: 0, rows: 1, oldestTs: 12))
+        // Deleting the confirmed batch leaves the count right (its newest row may stay, already claimed).
+        try await store.deleteOutboxBatch(sequence: m.sequence, now: Date().addingTimeInterval(10), grace: 0)
+        p = try await store.outboxPending()
+        XCTAssertEqual(p, OutboxPending(batches: 0, rows: 1, oldestTs: 12))
+    }
+
+    func testDurableWriteRestoresSettingsAndRollsBackOnFailure() async throws {
+        struct Boom: Error {}
+        let store = try await tempStore()
+        let before = try await store.pragmasForTest()
+        do {
+            _ = try await store.durablyInsertThenThrow(Boom())
+            XCTFail("must throw")
+        } catch is Boom {}
+        let after = try await store.pragmasForTest()
+        XCTAssertEqual(before, after)
+        let n = try await store.unbatchedRowCount()
+        XCTAssertEqual(n, 0)
+    }
+
+    /// SQLITE_FULL while collecting: the insert throws (so the strap is not acknowledged) and stores nothing; what was
+    /// already collected stays sendable, and collection resumes once there is space.
+    func testAFullDiskRefusesWholeInsertsAndLosesNothingAlreadyStored() async throws {
+        let store = try await tempStore()
+        try await store.insert(Streams(hr: (1...500).map { HRSample(ts: $0, bpm: 60) }), deviceId: "my-whoop")
+        try await store.limitPagesForTest(toCurrent: true)
+        var failed = false
+        do { try await store.insert(Streams(hr: (1_000...60_000).map { HRSample(ts: $0, bpm: 60) }), deviceId: "my-whoop") }
+        catch { failed = true }
+        XCTAssertTrue(failed)
+        let kept = try await store.unbatchedRowCount()
+        XCTAssertEqual(kept, 500, "all or nothing")
+        do {
+            try await store.appendSyncUndecoded((0..<2_000).map { "line \($0) " + String(repeating: "x", count: 100) },
+                                                cursor: "f", 99)
+            XCTFail("must throw")
+        } catch {}
+        let cursor = try await store.cursor("f")
+        XCTAssertNil(cursor, "the cursor does not move past lines that were not stored")
+        try await store.limitPagesForTest(toCurrent: false)
+        try await store.insert(Streams(hr: (1_000...60_000).map { HRSample(ts: $0, bpm: 60) }), deviceId: "my-whoop")
+        var sent: [Int] = []
+        while let m = try await store.cutOutboxBatch(deviceId: "my-whoop") {
+            sent += try await store.outboxBatch(sequence: m.sequence).streams.hr.map(\.ts)
+        }
+        XCTAssertEqual(sent, Array(1...500) + Array(1_000...60_000))
+    }
+
+    private func tempStore() async throws -> WhoopStore {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return try await WhoopStore(path: dir.appendingPathComponent("t.sqlite").path)
+    }
+}
+
+extension WhoopStore {
+    func pragmasForTest() throws -> [Int] {
+        try syncRead { db in
+            [try Int.fetchOne(db, sql: "PRAGMA synchronous") ?? -1, try Int.fetchOne(db, sql: "PRAGMA fullfsync") ?? -1]
+        }
+    }
+    func durablyInsertThenThrow(_ e: Error) throws -> Int {
+        try durableWrite { db in
+            try db.execute(sql: "INSERT INTO syncUndecoded (line) VALUES ('x')")
+            throw e
+        }
     }
 }

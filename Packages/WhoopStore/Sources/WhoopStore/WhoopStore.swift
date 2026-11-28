@@ -35,7 +35,13 @@ public actor WhoopStore {
             // Bulk-write/read tuning. NORMAL is the durable, recommended pairing with WAL (only an
             // OS crash/power loss can lose the last transaction — acceptable here). Bigger page cache
             // + mmap + in-memory temp tables speed the multi-thousand-row import/backfill writes.
+            // The phone is the only holder of data it has acknowledged to the strap, so there every commit is synced.
+            #if os(iOS)
+            try db.execute(sql: "PRAGMA synchronous = FULL")
+            try db.execute(sql: "PRAGMA fullfsync = ON")
+            #else
             try db.execute(sql: "PRAGMA synchronous = NORMAL")
+            #endif
             try db.execute(sql: "PRAGMA cache_size = -16000")     // ~16 MB page cache
             try db.execute(sql: "PRAGMA mmap_size = 268435456")   // 256 MB memory-mapped I/O
             try db.execute(sql: "PRAGMA temp_store = MEMORY")
@@ -63,6 +69,24 @@ public actor WhoopStore {
     @inline(__always)
     func syncWrite<T>(_ block: (Database) throws -> T) throws -> T {
         try dbQueue.write(block)
+    }
+
+    /// A write that is on disk (not just in the OS cache) when this returns: for commits another device relies on
+    /// (the Mac's receipt, the phone's outbox sequence). Syncs the whole WAL, so earlier commits are covered too.
+    func durableWrite<T>(_ block: (Database) throws -> T) throws -> T {
+        try dbQueue.writeWithoutTransaction { db in
+            let sync = try Int.fetchOne(db, sql: "PRAGMA synchronous") ?? 1
+            let full = try Int.fetchOne(db, sql: "PRAGMA fullfsync") ?? 0
+            try db.execute(sql: "PRAGMA synchronous = FULL")
+            try db.execute(sql: "PRAGMA fullfsync = ON")
+            defer {
+                try? db.execute(sql: "PRAGMA synchronous = \(sync)")
+                try? db.execute(sql: "PRAGMA fullfsync = \(full)")
+            }
+            var out: T?
+            try db.inTransaction(.immediate) { out = try block(db); return .commit }
+            return out!
+        }
     }
 
     // MARK: - Maintenance
@@ -96,6 +120,14 @@ public actor WhoopStore {
     public func primaryKeyColumns(_ table: String) async throws -> [String] {
         try syncRead { db in
             try db.primaryKey(table).columns
+        }
+    }
+
+    /// Caps the database at its current size (as on a full disk), or lifts the cap.
+    func limitPagesForTest(toCurrent: Bool) throws {
+        try dbQueue.writeWithoutTransaction { db in
+            let n = toCurrent ? (try Int.fetchOne(db, sql: "PRAGMA page_count") ?? 1) : 1_000_000_000
+            _ = try Int.fetchOne(db, sql: "PRAGMA max_page_count = \(n)")
         }
     }
 
