@@ -14,9 +14,17 @@ public final class NWByteStream: ByteStream {
 
     /// Opens a TCP connection to `host:port` (the Mac's address on the local network).
     public static func connect(host: String, port: UInt16, timeout: TimeInterval = 10) async throws -> NWByteStream {
-        let c = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+        let c = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: parameters())
         try await ready(c, timeout: timeout)
         return NWByteStream(connection: c)
+    }
+
+    /// TCP with keepalive: a peer that went to sleep mid-session is noticed in about half a minute.
+    static func parameters() -> NWParameters {
+        let tcp = NWProtocolTCP.Options()
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 15; tcp.keepaliveInterval = 5; tcp.keepaliveCount = 3
+        return NWParameters(tls: nil, tcp: tcp)
     }
 
     static func ready(_ c: NWConnection, timeout: TimeInterval) async throws {
@@ -26,7 +34,9 @@ public final class NWByteStream: ByteStream {
                 switch state {
                 case .ready: once.run { k.resume() }
                 case .failed(let e): once.run { k.resume(throwing: e) }
-                case .waiting(let e): once.run { c.cancel(); k.resume(throwing: e) }
+                case .waiting(let e):
+                    let denied = c.currentPath?.unsatisfiedReason == .localNetworkDenied
+                    once.run { c.cancel(); k.resume(throwing: denied ? ChannelError.localNetworkDenied : e) }
                 case .cancelled: once.run { k.resume(throwing: ChannelError.closed) }
                 default: break
                 }
@@ -82,7 +92,7 @@ public final class MacSyncListener {
 
     /// Starts listening; returns the bound port.
     public func start() async throws -> UInt16 {
-        let l = try NWListener(using: .tcp, on: NWEndpoint.Port(rawValue: requestedPort)!)
+        let l = try NWListener(using: NWByteStream.parameters(), on: NWEndpoint.Port(rawValue: requestedPort)!)
         listener = l
         l.newConnectionHandler = { [endpoint] c in
             c.start(queue: .global(qos: .utility))

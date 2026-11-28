@@ -24,6 +24,8 @@ public struct PhoneOutbox {
         public var newlyPossiblyLost = 0
         /// The pass stopped at this batch (no reply, or a reply that didn't confirm it); it stays pending.
         public var stoppedAt: Int64?
+        /// Why it stopped, as the Mac or the network put it.
+        public var stopReason: String?
     }
 
     let store: WhoopStore
@@ -75,16 +77,21 @@ public struct PhoneOutbox {
             let seq = queue.removeFirst()
             let env = try await envelope(sequence: seq)
             let reply: Data
-            do { reply = try await transport.send(try env.encoded()) } catch { result.stoppedAt = seq; break }
+            do { reply = try await transport.send(try env.encoded()) } catch {
+                result.stoppedAt = seq
+                result.stopReason = ChannelError.describe(error)
+                break
+            }
             guard let receipt = try? JSONDecoder().decode(SyncReceipt.self, from: reply), receipt.confirms(env) else {
-                result.stoppedAt = seq; break
+                result.stoppedAt = seq; result.stopReason = "the Mac's reply didn't match what was sent"; break
             }
             let outcome = try await store.recordOutboxReceipt(
                 sequence: seq, receiptJSON: String(decoding: reply, as: UTF8.self),
                 archive: SyncArchiveRef(archiveId: receipt.archiveId, generation: receipt.generation), now: now)
             switch outcome {
             case .stale:
-                result.stoppedAt = seq; return result
+                result.stoppedAt = seq; result.stopReason = "the Mac answered from an older copy of its archive"
+                return result
             case .archiveChanged(let requeued, let lost):
                 result.requeued += requeued; result.newlyPossiblyLost += lost
                 queue = try await store.pendingOutboxBatches().map(\.sequence).filter { $0 != seq }

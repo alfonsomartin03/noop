@@ -1,6 +1,6 @@
 import XCTest
 import WhoopProtocol
-import WhoopStore
+@testable import WhoopStore
 @testable import StrandSync
 
 /// In-memory duplex pipe; `tamper` alters bytes written in one direction (to test record authentication).
@@ -322,5 +322,117 @@ final class TransportTests: XCTestCase {
         XCTAssertEqual(changed, 2, "the whole cache is refilled from the restored archive")
         let shown = try await phoneStore.cachedSummaries()
         XCTAssertEqual(shown.last?.values["kcal"], 2100)
+    }
+
+    // MARK: interruptions (#79)
+
+    /// A Mac that accepts the connection and never answers: the phone gives up instead of hanging, keeps its data, and
+    /// a later pass delivers it.
+    func testASilentMacTimesOutAndTheDataGoesNextTime() async throws {
+        let mac = makeMac(), phone = makePhone(mac)
+        try await pairBoth(mac, phone)
+        try await collect(5)
+        var kept: [MemoryPipe] = []
+        let stuck = PhoneSyncClient(identity: phoneID, trust: phoneTrust, handshakeTimeout: 0.2) {
+            let (p, m) = MemoryPipe.pair(); kept.append(m); return p
+        }
+        let first = try await PhoneOutbox(store: phoneStore).sync(over: stuck)
+        XCTAssertEqual(first.stoppedAt, 1)
+        XCTAssertEqual(first.stopReason, ChannelError.describe(ChannelError.timedOut))
+        let second = try await PhoneOutbox(store: phoneStore).sync(over: phone)
+        XCTAssertEqual(second.confirmed, [1])
+        let counts = try await macStore.storageStats_rowCountsForTest()
+        XCTAssertEqual(counts.hr, 5)
+    }
+
+    /// The Mac goes quiet after the handshake (e.g. sleeps while receiving).
+    func testAMacThatStopsAnsweringMidSessionTimesOut() async throws {
+        try phoneTrust.pin(TrustedPeer(publicKey: macID.publicKey, name: "Mac", pairedAt: 0))
+        let macID = self.macID
+        let client = PhoneSyncClient(identity: phoneID, trust: phoneTrust, requestTimeout: 0.2) {
+            let (p, m) = MemoryPipe.pair()
+            _ = Task {
+                let s = try await Handshake.respond(on: m, identity: macID, accept: { _ in true })
+                _ = try? await s.receive()          // takes the upload, never replies
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+            return p
+        }
+        do { _ = try await client.send(Data("x".utf8)); XCTFail("must time out") }
+        catch { XCTAssertEqual(error as? ChannelError, .timedOut) }
+    }
+
+    /// The link drops halfway through an upload: nothing is stored, and the retry stores it once.
+    func testAnUploadCutOffPartWayIsStoredOnceOnRetry() async throws {
+        let mac = makeMac(), phone = makePhone(mac)
+        try await pairBoth(mac, phone)
+        try await collect(2_000)
+        let cut = PhoneSyncClient(identity: phoneID, trust: phoneTrust) {
+            let (p, m) = MemoryPipe.pair()
+            p.tamper = { [weak p] d in
+                guard d.count > 10_000 else { return d }          // the upload record
+                defer { p?.close() }
+                return d.prefix(d.count / 2)
+            }
+            Task { await mac.serve(m) }
+            return p
+        }
+        let first = try await PhoneOutbox(store: phoneStore).sync(over: cut)
+        XCTAssertEqual(first.stoppedAt, 1)
+        var counts = try await macStore.storageStats_rowCountsForTest()
+        XCTAssertEqual(counts.hr, 0)
+        let second = try await PhoneOutbox(store: phoneStore).sync(over: phone)
+        XCTAssertEqual(second.confirmed, [1])
+        counts = try await macStore.storageStats_rowCountsForTest()
+        XCTAssertEqual(counts.hr, 2_000)
+    }
+
+    func testAStrangersOversizedOrStalledHelloIsDropped() async throws {
+        let mac = makeMac()
+        mac.handshakeTimeout = 0.2
+        mac.openPairingWindow()
+        let (a, am) = MemoryPipe.pair()
+        var len = UInt32(32 << 20).bigEndian                       // claims 32 MB before any authentication
+        try await a.write(Data(bytes: &len, count: 4))
+        await mac.serve(am)
+        let (b, bm) = MemoryPipe.pair()                            // never sends anything
+        await mac.serve(bm)
+        do { _ = try await b.read(1); XCTFail("must be closed") } catch {}
+    }
+
+    /// The Mac cannot write (disk full): the phone keeps the batch and is told why; it goes through once there is space.
+    func testAFullMacDiskLeavesTheBatchOnThePhone() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        macStore = try await WhoopStore(path: dir.appendingPathComponent("m.sqlite").path)
+        let mac = makeMac(), phone = makePhone(mac)
+        try await pairBoth(mac, phone)
+        try await collect(15_000)
+        try await macStore.limitPagesForTest(toCurrent: true)
+        let first = try await PhoneOutbox(store: phoneStore).sync(over: phone)
+        XCTAssertEqual(first.stoppedAt, 1)
+        XCTAssertTrue(first.stopReason?.contains("full") == true, first.stopReason ?? "nil")
+        var counts = try await macStore.storageStats_rowCountsForTest()
+        XCTAssertEqual(counts.hr, 0, "rows and receipt roll back together")
+        try await macStore.limitPagesForTest(toCurrent: false)
+        let second = try await PhoneOutbox(store: phoneStore).sync(over: phone)
+        XCTAssertEqual(second.confirmed, [1])
+        counts = try await macStore.storageStats_rowCountsForTest()
+        XCTAssertEqual(counts.hr, 15_000)
+    }
+
+    /// Reinstalled phone: new source, sequences restart at 1; the Mac takes it without a clash or duplicates.
+    func testAReinstalledPhoneStartsOverWithoutClashing() async throws {
+        let mac = makeMac(), phone = makePhone(mac)
+        try await pairBoth(mac, phone)
+        try await collect(5)
+        _ = try await PhoneOutbox(store: phoneStore).sync(over: phone)
+        phoneStore = try await WhoopStore.inMemory()
+        try await collect(8)                                        // the strap still holds the first five
+        let r = try await PhoneOutbox(store: phoneStore).sync(over: phone)
+        XCTAssertEqual(r.confirmed, [1])
+        let counts = try await macStore.storageStats_rowCountsForTest()
+        XCTAssertEqual(counts.hr, 8)
     }
 }

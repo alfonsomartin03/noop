@@ -80,7 +80,8 @@ extension WhoopStore {
     func ingestSyncBatch(batchId: String, sourceId: String, sequence: Int64, digest: String, deviceId: String,
                          streams: Streams, rrSeq: [Int]? = nil, now: Date,
                          beforeReceipt: (() throws -> Void)?) throws -> SyncIngestResult {
-        try syncWrite { db in
+        // Durable before the receipt leaves: the phone deletes its copy on the strength of it (#81).
+        try durableWrite { db in
             if let existing = try Self.receipt(db, batchId: batchId) {
                 guard existing.digest == digest else { throw SyncIngestError.digestMismatch(batchId: batchId) }
                 // A receipt from before a restore (#81): its rows were restored with it (same transaction), so this

@@ -29,20 +29,61 @@ public enum ChannelError: Error, Equatable {
     case closed
     case remote(String)
     case pairingRefused
+    /// The other device stopped answering (asleep, out of range, app closed).
+    case timedOut
+    /// iOS refused local-network access (or the user has not answered its question yet).
+    case localNetworkDenied
+
+    /// A short reason for a status line.
+    public static func describe(_ error: Error) -> String {
+        guard let c = error as? ChannelError else { return error.localizedDescription }
+        switch c {
+        case .unknownPeer: return "this iPhone or Mac isn't paired"
+        case .remote(let m): return m
+        case .closed: return "connection closed"
+        case .timedOut: return "the Mac stopped answering"
+        case .localNetworkDenied:
+            return "allow Local Network for NOOP when iOS asks, or in Settings ▸ Privacy & Security ▸ Local Network"
+        default: return "\(c)"
+        }
+    }
+}
+
+/// Runs `op`; if it takes longer than `seconds`, `expire` (which must make `op` fail, e.g. by closing its stream) is
+/// called and `.timedOut` is thrown.
+func withDeadline<T>(_ seconds: TimeInterval, expire: @escaping @Sendable () -> Void,
+                     _ op: () async throws -> T) async throws -> T {
+    let expired = Expiry()
+    let timer = Task.detached {
+        try await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+        expired.set()
+        expire()
+    }
+    defer { timer.cancel() }
+    do { return try await op() } catch { throw expired.isSet ? ChannelError.timedOut : error }
+}
+
+private final class Expiry: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.lock(); value = true; lock.unlock() }
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
 }
 
 enum Frame {
     static let maxRecord = 64 << 20
+    /// Handshake messages are under 100 bytes; a stranger must not make us buffer more than this.
+    static let maxHandshake = 1024
 
     static func write(_ data: Data, to s: ByteStream) async throws {
         var len = UInt32(data.count).bigEndian
         try await s.write(Data(bytes: &len, count: 4) + data)
     }
 
-    static func read(from s: ByteStream) async throws -> Data {
+    static func read(from s: ByteStream, max: Int = maxRecord) async throws -> Data {
         let head = try await s.read(4)
         let n = Int(head.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).bigEndian })
-        guard n <= maxRecord else { throw ChannelError.recordTooLarge(n) }
+        guard n <= max else { throw ChannelError.recordTooLarge(n) }
         return n == 0 ? Data() : try await s.read(n)
     }
 }
@@ -90,8 +131,8 @@ public final class SecureSession {
         try await Frame.write(box.combined, to: stream)
     }
 
-    func receive() async throws -> (RecordType, Data) {
-        let frame = try await Frame.read(from: stream)
+    func receive(max: Int = Frame.maxRecord) async throws -> (RecordType, Data) {
+        let frame = try await Frame.read(from: stream, max: max)
         let plain: Data
         do {
             let box = try ChaChaPoly.SealedBox(combined: frame)
@@ -150,7 +191,7 @@ enum Handshake {
         let ephPub = eph.publicKey.rawRepresentation
         let m1 = header(identity.publicKey, Data(SHA256.hash(data: ephPub)))
         try await Frame.write(m1, to: s)
-        let m2 = try await Frame.read(from: s)
+        let m2 = try await Frame.read(from: s, max: Frame.maxHandshake)
         if m2.first == RecordType.error.rawValue {
             s.close(); throw ChannelError.unknownPeer      // the Mac refused this phone before any keys existed
         }
@@ -166,7 +207,7 @@ enum Handshake {
         let session = SecureSession(peerKey: rs, transcript: th, stream: s,
                                     sendKey: k.initiatorToResponder, receiveKey: k.responderToInitiator)
         try await session.send(.finished)
-        let (t, _) = try await session.receive()
+        let (t, _) = try await session.receive(max: Frame.maxHandshake)
         guard t == .finished else { s.close(); throw ChannelError.authenticationFailed }
         return session
     }
@@ -174,7 +215,7 @@ enum Handshake {
     /// Mac side. `accept` is checked on the phone's static key before anything is sent back.
     static func respond(on s: ByteStream, identity: DeviceIdentity,
                         accept: (Data) -> Bool) async throws -> SecureSession {
-        let m1 = try await Frame.read(from: s)
+        let m1 = try await Frame.read(from: s, max: Frame.maxHandshake)
         let (rs, commitment) = try parse(m1)
         guard accept(rs) else {
             try? await Frame.write(Data([RecordType.error.rawValue]) + Data("unknown device".utf8), to: s)
@@ -183,7 +224,7 @@ enum Handshake {
         let eph = Curve25519.KeyAgreement.PrivateKey()
         let m2 = header(identity.publicKey, eph.publicKey.rawRepresentation)
         try await Frame.write(m2, to: s)
-        let re = try await Frame.read(from: s)
+        let re = try await Frame.read(from: s, max: Frame.maxHandshake)
         guard re.count == 32, Data(SHA256.hash(data: re)) == commitment else {
             s.close(); throw ChannelError.authenticationFailed
         }
@@ -195,7 +236,7 @@ enum Handshake {
                      es: try identity.privateKey.sharedSecretFromKeyAgreement(with: remoteEph), transcript: th)
         let session = SecureSession(peerKey: rs, transcript: th, stream: s,
                                     sendKey: k.responderToInitiator, receiveKey: k.initiatorToResponder)
-        let (t, _) = try await session.receive()
+        let (t, _) = try await session.receive(max: Frame.maxHandshake)
         guard t == .finished else { s.close(); throw ChannelError.authenticationFailed }
         try await session.send(.finished)
         return session

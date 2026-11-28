@@ -5,7 +5,8 @@ import Foundation
 /// Acknowledging a chunk moves the strap's trim pointer, so a record that is neither decoded nor kept would be
 /// lost. Frames written here are flushed to disk (`synchronize`) before `append` returns, which is what lets the
 /// chunk be acknowledged safely; they can be decoded later from these files. One JSONL file per UTC day under
-/// Application Support/OpenWhoop/undecoded-history/. Never pruned automatically.
+/// Application Support/OpenWhoop/undecoded-history/. Never pruned on the Mac; on the phone `UndecodedForwarder` removes a
+/// file once every line is in the outbox.
 final class RawHistoryArchive {
     let directory: URL
 
@@ -76,11 +77,7 @@ final class RawHistoryArchive {
             let ts = i < recordTimes.count ? recordTimes[i].map { ",\"ts\":\($0)" } ?? "" : ""
             text += "{\"t\":\(now.timeIntervalSince1970),\"type\":\(type),\"version\":\(version),\"len\":\(f.count)\(ts)\(tail),\"hex\":\"\(hex)\"}\n"
         }
-        let h = try FileHandle(forWritingTo: url)
-        defer { try? h.close() }
-        try h.seekToEnd()
-        try h.write(contentsOf: Data(text.utf8))
-        try h.synchronize()
+        try Self.appendDurably(text, to: url)
         return text.utf8.count
     }
 
@@ -92,10 +89,22 @@ final class RawHistoryArchive {
         if !FileManager.default.fileExists(atPath: url.path) {
             guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
         }
-        let h = try FileHandle(forWritingTo: url)
+        try Self.appendDurably(lines.map { $0.hasSuffix("\n") ? $0 : $0 + "\n" }.joined(), to: url)
+    }
+
+    /// Appends and flushes. An earlier append cut short (disk full, crash) leaves a fragment without a newline: start a
+    /// new line then, so the fragment can't swallow the first frame written after it.
+    private static func appendDurably(_ text: String, to url: URL) throws {
+        let h = try FileHandle(forUpdating: url)
         defer { try? h.close() }
-        try h.seekToEnd()
-        try h.write(contentsOf: Data(lines.map { $0.hasSuffix("\n") ? $0 : $0 + "\n" }.joined().utf8))
+        let end = try h.seekToEnd()
+        var fragment = false
+        if end > 0 {
+            try h.seek(toOffset: end - 1)
+            fragment = try h.read(upToCount: 1) != Data([0x0A])
+            try h.seekToEnd()
+        }
+        try h.write(contentsOf: Data(((fragment ? "\n" : "") + text).utf8))
         try h.synchronize()
     }
 

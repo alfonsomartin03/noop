@@ -37,6 +37,15 @@ final class IntelligenceEngine: ObservableObject {
     /// Bump when scoring rules change: the app then wipes its own derived rows and re-scores all history once.
     /// v3: causal NOOP-only baselines, unknown sleep state, vitals quality gates, separate recovery components.
     /// v4: load over supported intervals (no rest-day floor), one calibration snapshot, gap-aware episode detection.
+    /// Days re-scored since the phone's per-day detail was last rebuilt (late data can reach any past day).
+    private var recomputedDays: Set<String> = []
+    /// Newest first, a bounded number per pass; the rest wait for the next one.
+    func takeRecomputedDays(limit: Int = 40) -> Set<String> {
+        let taken = Set(recomputedDays.sorted().suffix(limit))
+        recomputedDays.subtract(taken)
+        return taken
+    }
+
     /// v5: strain and its zones cover awake time only (confident sleep and naps excluded); energy on supported seconds.
     static let scoringVersion = 5
     private static let scoringVersionKey = "scoringVersionApplied"
@@ -73,6 +82,7 @@ final class IntelligenceEngine: ObservableObject {
                                                     scoringVersion: Self.scoringVersion)
             while true {
                 let outcome = try await score(store: store, maxDays: maxDays, batch: Self.rescoreBatchDays)
+                recomputedDays.formUnion(outcome.recomputed)
                 note = outcome.remaining > 0 ? "Updating scores: \(outcome.remaining) days to go. Older and newer days use different rules until this finishes." : nil
                 if outcome.remaining == 0 { break }
             }
@@ -124,6 +134,7 @@ final class IntelligenceEngine: ObservableObject {
             note = results.isEmpty
                 ? "No scored nights yet. Wear the strap with NOOP connected overnight and the engine will score your recovery, strain and sleep itself, no WHOOP cloud required."
                 : nil
+            recomputedDays.formUnion(outcome.recomputed)
             // Reload the dashboard caches only when a score actually changed.
             if !outcome.recomputed.isEmpty { await repo.refresh() }
             return true

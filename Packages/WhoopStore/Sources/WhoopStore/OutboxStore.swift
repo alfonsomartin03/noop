@@ -37,6 +37,16 @@ public struct OutboxBatchContents {
     public let skippedOtherDevice: Int
 }
 
+public struct OutboxPending: Equatable, Sendable {
+    public let batches: Int
+    public let rows: Int
+    /// Strap time of the oldest unconfirmed heart-rate record.
+    public let oldestTs: Int?
+    public init(batches: Int, rows: Int, oldestTs: Int?) { self.batches = batches; self.rows = rows; self.oldestTs = oldestTs }
+    /// Rough size, from the 2026-11-27 measurement: 18.9 MB for 304,979 rows a day (62 bytes a row with indexes).
+    public var estimatedBytes: Int { rows * 62 }
+}
+
 public enum OutboxError: Error, Equatable {
     case noSuchBatch(Int64)
     case unreadableEvent(rowid: Int64)
@@ -62,10 +72,23 @@ extension WhoopStore {
         }
     }
 
+    /// Same, and moves the forwarder's cursor in the same transaction, so each line is queued exactly once.
+    public func appendSyncUndecoded(_ lines: [String], cursor name: String, _ value: Int) async throws {
+        try syncWrite { db in
+            let stmt = try db.cachedStatement(sql: "INSERT INTO syncUndecoded (line) VALUES (?)")
+            for l in lines { try stmt.execute(arguments: [l]) }
+            try db.execute(sql: """
+                INSERT INTO cursors (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value
+                """, arguments: [name, value])
+        }
+    }
+
     /// Claims up to `maxRowsPerTable` new rows of each table into the next batch. nil when nothing is new.
     public func cutOutboxBatch(deviceId: String, maxRowsPerTable: Int = 20_000,
                                now: Date = Date()) async throws -> OutboxBatchMeta? {
-        try syncWrite { db in
+        // Durable before anything is sent: a sequence lost to a power cut would be reused for other contents, which the
+        // Mac refuses for good.
+        try durableWrite { db in
             let source = try Self.sourceId(db)
             let last = try Row.fetchOne(db, sql: "SELECT sequence, rangesJSON FROM syncOutbox ORDER BY sequence DESC LIMIT 1")
             let lastRanges: [String: OutboxRange] = try last.map { try Self.decodeRanges($0["rangesJSON"]) } ?? [:]
@@ -173,6 +196,31 @@ extension WhoopStore {
                 n += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(t) WHERE rowid >= ?", arguments: [start]) ?? 0
             }
             return n
+        }
+    }
+
+    /// Everything the Mac has not confirmed yet: unreceipted batches plus rows no batch has claimed.
+    public func outboxPending() async throws -> OutboxPending {
+        let unbatched = try await unbatchedRowCount()
+        return try syncRead { db in
+            let metas = try Row.fetchAll(db, sql: "SELECT * FROM syncOutbox WHERE receiptedAt IS NULL").map(Self.meta)
+            var rows = unbatched
+            var oldest: Int?
+            let last = try Row.fetchOne(db, sql: "SELECT rangesJSON FROM syncOutbox ORDER BY sequence DESC LIMIT 1")
+            let lastRanges: [String: OutboxRange] = try last.map { try Self.decodeRanges($0["rangesJSON"]) } ?? [:]
+            for t in Self.outboxTables {
+                for m in metas {
+                    guard let r = m.ranges[t] else { continue }
+                    rows += try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(t) WHERE rowid BETWEEN ? AND ?",
+                                             arguments: [r.lo, r.hi]) ?? 0
+                }
+                // HR is in every history record and stored in time order per download, so it dates the backlog.
+                guard t == "hrSample" else { continue }
+                let unclaimed = try Self.claimedHigh(db, table: t, latest: lastRanges[t]) + 1
+                let lo = metas.compactMap { $0.ranges[t]?.lo }.min() ?? unclaimed
+                oldest = try Int.fetchOne(db, sql: "SELECT MIN(ts) FROM hrSample WHERE rowid >= ?", arguments: [lo])
+            }
+            return OutboxPending(batches: metas.count, rows: rows, oldestTs: oldest)
         }
     }
 

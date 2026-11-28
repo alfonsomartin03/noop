@@ -334,8 +334,9 @@ final class AppModel: ObservableObject {
         guard !sync.phones.isEmpty, let store = await repo.storeHandle() else { return }
         let noopId = deviceId + "-noop"
         let recent = Array(repo.days.suffix(3).map(\.day))
+        let rescored = intelligence.takeRecomputedDays()
         let missing = ((try? await store.daysMissingSummaryDetail(deviceId: noopId)) ?? []).suffix(30)
-        for day in Array(Set(recent + missing)).sorted() {
+        for day in Array(Set(recent + missing).union(rescored)).sorted() {
             guard let detail = await SummaryDetailBuilder.build(day: day, repo: repo, profile: profile) else { continue }
             try? await store.setSummaryDetail(deviceId: noopId, day: day, detail: detail)
         }

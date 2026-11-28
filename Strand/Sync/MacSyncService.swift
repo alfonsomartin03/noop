@@ -35,6 +35,7 @@ final class MacSyncService: ObservableObject {
     private let onDataReceived: () -> Void
     private var listener: MacSyncListener?
     private var endpoint: MacSyncEndpoint?
+    private var starting = false
     private var decision: CheckedContinuation<Bool, Never>?
 
     init(store: @escaping () async -> WhoopStore?, onDataReceived: @escaping () -> Void) {
@@ -45,13 +46,6 @@ final class MacSyncService: ObservableObject {
 
     /// Restores the user's last choice (never in fixture or test launches).
     func restore() {
-        if UserDefaults.standard.bool(forKey: Self.restoredKey), LaunchMode.fixtureStore == nil {
-            Task {
-                if let store = await storeProvider(), (try? await store.bumpSyncArchiveGeneration()) != nil {
-                    UserDefaults.standard.set(false, forKey: Self.restoredKey)
-                }
-            }
-        }
         if LaunchMode.fixtureStore != nil {
             #if DEBUG || NOOP_DIAGNOSTICS
             guard LaunchMode.fixtureSyncPair else { return }
@@ -72,10 +66,19 @@ final class MacSyncService: ObservableObject {
             answerPairing(false)
             return
         }
-        guard listener == nil else { return }
+        guard listener == nil, !starting else { return }
+        starting = true; defer { starting = false }
         do {
             guard let store = await storeProvider() else { status = "Store unavailable"; return }
-            let archive = try RawHistoryArchive.standard()
+            // A restored archive must not answer under its old identity, not even once: new generation first (#81).
+            if LaunchMode.fixtureStore == nil, UserDefaults.standard.bool(forKey: Self.restoredKey) {
+                try await store.bumpSyncArchiveGeneration()
+                UserDefaults.standard.set(false, forKey: Self.restoredKey)
+            }
+            // Fixture uploads never reach the real undecoded archive.
+            let archive = try LaunchMode.fixtureStore.map {
+                RawHistoryArchive(directory: URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent("undecoded-history"))
+            } ?? RawHistoryArchive.standard()
             let ingestor = MacArchiveIngestor(store: store) { lines, _ in try archive.appendLines(lines) }
             let ep = MacSyncEndpoint(identity: try trust.identity(), trust: trust, ingestor: ingestor,
                                      macName: Host.current().localizedName ?? "Mac") { [weak self] code in
@@ -95,8 +98,8 @@ final class MacSyncService: ObservableObject {
             listener = l; endpoint = ep
             receiving = true; status = "Receiving"
         } catch {
+            // Keep the user's choice: a busy port (another copy of NOOP) must not switch receiving off for good.
             status = "Could not start: \(error.localizedDescription)"
-            UserDefaults.standard.set(false, forKey: Self.receivingKey)
         }
     }
 

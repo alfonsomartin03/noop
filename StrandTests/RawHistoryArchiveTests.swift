@@ -20,6 +20,24 @@ final class RawHistoryArchiveTests: XCTestCase {
         XCTAssertTrue(lines[0].contains("aa010400010000002f1a0102"))
     }
 
+    func testAFragmentLeftByAFailedAppendDoesNotSwallowTheNextFrame() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let archive = RawHistoryArchive(directory: dir)
+        let day = Date(timeIntervalSince1970: 1_793_640_000)
+        try archive.append([[0xAA, 1]], receivedAt: day)
+        let url = dir.appendingPathComponent(try FileManager.default.contentsOfDirectory(atPath: dir.path)[0])
+        let h = try FileHandle(forWritingTo: url)                     // what a full disk leaves behind
+        try h.seekToEnd(); try h.write(contentsOf: Data("{\"t\":1,\"he".utf8)); try h.close()
+        try archive.append([[0xBB, 2]], receivedAt: day)
+        try archive.appendLines(["{\"x\":1}"], now: day)
+        let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
+        let ok = lines.filter { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) != nil }
+        XCTAssertEqual(lines.count, 4)
+        XCTAssertEqual(ok.count, 3)
+        XCTAssertTrue(ok[1].contains("bb02"))
+    }
+
     func testUnwritableDirectoryThrows() {
         let archive = RawHistoryArchive(directory: URL(fileURLWithPath: "/dev/null/nope"))
         XCTAssertThrowsError(try archive.append([[0xAA]]))
