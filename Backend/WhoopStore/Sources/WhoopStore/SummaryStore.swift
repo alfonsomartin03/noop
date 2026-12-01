@@ -30,7 +30,8 @@ public struct DailySummary: Equatable, Codable, Sendable {
 
     static let sleepNeedDetailKeys: Set<String> = [
         "sleepNeedModel", "sleepTargetMin", "sleepBaselineMin", "sleepCatchUpMin",
-        "sleepDebtMin", "sleepDebtCoveredNights"
+        "sleepDebtMin", "sleepDebtCoveredNights", "sleepExertionMin", "sleepExertionStrain", "sleepExertionCoverage",
+        "sleepDebtAfterTargetMin"
     ]
 
     public static let units: [String: String] = [
@@ -41,7 +42,8 @@ public struct DailySummary: Equatable, Codable, Sendable {
         // Detail (summaryDetail)
         "sleepNeedMin": "min", "sleepPerformance": "%", "timeInBedMin": "min", "awakeMin": "min",
         "sleepNeedModel": "version", "sleepTargetMin": "min", "sleepBaselineMin": "min",
-        "sleepCatchUpMin": "min", "sleepDebtMin": "min", "sleepDebtCoveredNights": "count",
+        "sleepCatchUpMin": "min", "sleepExertionMin": "min", "sleepDebtMin": "min", "sleepDebtCoveredNights": "count",
+        "sleepExertionStrain": "strain (0–21)", "sleepExertionCoverage": "share", "sleepDebtAfterTargetMin": "min",
         "sleepStartTs": "unix s", "sleepEndTs": "unix s", "kcal": "kcal", "avgHr": "bpm", "maxHr": "bpm",
         "activeMin": "min", "zone1Min": "min", "zone2Min": "min", "zone3Min": "min", "zone4Min": "min", "zone5Min": "min",
     ]

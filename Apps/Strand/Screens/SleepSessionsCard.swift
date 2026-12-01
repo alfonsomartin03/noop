@@ -38,9 +38,6 @@ struct SleepSessionsCard: View {
                 }
                 .padding(NoopMetrics.cardPadding)
                 .strandSurface()
-                Text("Only the main sleep feeds recovery. Naps add to your 24-hour sleep; unconfirmed sessions count nowhere until you confirm them. Your corrections are kept through future syncs.\nNap detection is experimental (\(SleepStager.napDetectionVersion), \(SleepSessionClassifier.version)) and its accuracy is not yet measured: if a nap was missed or quiet rest was marked as sleep, correct it here and note the time.")
-                    .font(.system(size: 11)).foregroundStyle(StrandPalette.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .sheet(item: $adjusting) { r in AdjustSleepSheet(row: r) { s, e in
                 model.correctSleep(SleepCorrection(action: .adjust, start: r.start, end: r.end, newStart: s, newEnd: e))
@@ -59,7 +56,7 @@ struct SleepSessionsCard: View {
                 Text("\(time(r.start)) – \(time(r.end)) · \(duration(r.end - r.start))"
                      + (r.gaps > 0 ? " · \(r.gaps) awake gap\(r.gaps == 1 ? "" : "s")" : ""))
                     .font(.system(size: 13, weight: .medium).monospacedDigit()).foregroundStyle(StrandPalette.textPrimary)
-                if !r.reason.isEmpty {
+                if r.kind == "uncertain", !r.reason.isEmpty {
                     Text(r.reason).font(.system(size: 11)).foregroundStyle(StrandPalette.textSecondary)
                 }
             }

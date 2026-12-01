@@ -99,7 +99,7 @@ final class AppModel: ObservableObject {
             return pick(self.repo.estimates.values.sorted { $0.day < $1.day }, "noop-resting-hr")
                 ?? pick(self.repo.official.values.sorted { $0.day < $1.day }, "imported-resting-hr")
         }
-        // Sleep-goal progress: tonight's main session so far (from the latest sync) against the estimated need, with the
+        // Sleep-goal progress: tonight's main session so far (from the latest sync) against the target set for it, with the
         // time the synced data reaches so the policy can reject stale progress.
         alarms.sleepProgress = { [weak self] in
             guard let self else { return nil }
@@ -108,8 +108,11 @@ final class AppModel: ObservableObject {
             guard let last = recent.max(by: { $0.endTs < $1.endTs }), let sid = last.sessionId else { return nil }
             let eps = recent.filter { $0.sessionId == sid }
             let asleep = eps.reduce(0.0) { $0 + Double($1.endTs - $1.startTs) * ($1.efficiency ?? 0.9) } / 60
+            let start = eps.map(\.startTs).min() ?? last.startTs
+            // Profiles without an estimate (under 18) keep the usual-sleep denominator.
             let past = self.repo.days.suffix(14).compactMap(\.totalSleepMin)
-            guard let need = SleepNeed.summarize(officialNeed: nil, officialDebt: nil, asleep: asleep, recentAsleep: past)?.needMin else { return nil }
+            guard let need = self.repo.targetForNight(startingAt: start, sessionId: sid, age: self.profile.sleepNeedAge)
+                    ?? SleepNeed.summarize(officialNeed: nil, officialDebt: nil, asleep: asleep, recentAsleep: past)?.needMin else { return nil }
             return SleepGoalProgress(asleepMin: asleep, needMin: need, sessionId: sid, sessionKind: last.kind,
                                      dataThrough: Date(timeIntervalSince1970: TimeInterval(last.endTs)))
         }
@@ -331,6 +334,7 @@ final class AppModel: ObservableObject {
 
     private var refreshingSummaryDetails = false
     private var syncedSleepNeedNights: [String: Double]?
+    private var syncedSleepExertion: SleepNeed.Exertion?
     private var syncedSleepNeedEligibility: Bool?
 
     /// Recomputes the static per-day detail the paired iPhone shows for the last 3 days, plus up to 30 older scored
@@ -350,15 +354,17 @@ final class AppModel: ObservableObject {
         }
 
         let nights = repo.sleepNeedNights
+        let exertion = repo.sleepExertion
         let age = profile.sleepNeedAge
         let eligible = SleepNeed.supportsAge(age)
-        if syncedSleepNeedNights != nights || syncedSleepNeedEligibility != eligible {
+        if syncedSleepNeedNights != nights || syncedSleepExertion != exertion || syncedSleepNeedEligibility != eligible {
             let days = Dictionary(uniqueKeysWithValues: repo.estimates.keys.map { day in
-                (day, SummaryDetailBuilder.sleepNeedValues(day: day, nights: nights, age: age))
+                (day, SummaryDetailBuilder.sleepNeedValues(day: day, nights: nights, age: age, exertion: exertion))
             })
             do {
                 try await store.refreshSleepNeedDetails(deviceId: noopId, byDay: days)
                 syncedSleepNeedNights = nights
+                syncedSleepExertion = exertion
                 syncedSleepNeedEligibility = eligible
             } catch {
                 // The next refresh tries again without advancing the snapshot.

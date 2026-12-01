@@ -18,6 +18,7 @@ private struct AlarmsContent: View {
         ScreenScaffold(title: "Alarms", subtitle: "Wake up on your strap, ideally at a lighter moment.") {
             VStack(alignment: .leading, spacing: NoopMetrics.gap) {
                 nextCard
+                SleepPlanRow()
                 ForEach(alarms.warnings(battery: live.battery?.percent, connected: live.connected), id: \.self) { w in
                     StrandNotice(symbol: "exclamationmark.triangle.fill", title: "Before you sleep", message: w, tint: StrandPalette.statusWarning)
                 }
@@ -48,6 +49,7 @@ private struct AlarmsContent: View {
 
     private var nextCard: some View {
         NoopCard {
+            VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 20) {
                 Image(systemName: alarms.next == nil ? "alarm" : "alarm.fill")
                     .font(.system(size: 26, weight: .semibold))
@@ -117,6 +119,7 @@ private struct AlarmsContent: View {
                         .padding(.top, 8)
                     }
                 }
+            }
             }
         }
     }
@@ -294,7 +297,7 @@ struct AlarmEditor: View {
                 Stepper("Window: \(window) min", value: $window, in: AlarmSpec.windowRange, step: 5)
             }
             if kind == 2 {
-                Picker("Goal", selection: $goal) { Text("70%").tag(70); Text("85%").tag(85); Text("100%").tag(100) }
+                Picker("Goal, % of target", selection: $goal) { Text("70%").tag(70); Text("85%").tag(85); Text("100%").tag(100) }
                     .pickerStyle(.segmented)
                 Text("A product option, not a recovery guarantee. The alarm still rings at the latest time.")
                     .font(.system(size: 11)).foregroundStyle(StrandPalette.textTertiary)

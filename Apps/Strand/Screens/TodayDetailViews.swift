@@ -388,13 +388,13 @@ enum MaxHRVCaption {
 
 struct SleepDetailView: View {
     @EnvironmentObject var repo: Repository
+    @EnvironmentObject var profile: ProfileStore
     let day: DailyMetric?
     let days: [DailyMetric]
     let back: () -> Void
 
     @State private var sessions: [CachedSleepSession] = []
     @State private var need: SleepNeed.Summary?
-    @State private var importedDebt: Double?
 
     private var key: String { day?.day ?? "" }
 
@@ -435,7 +435,7 @@ struct SleepDetailView: View {
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
             DetailHeader(title: "Sleep", tint: tint, back: back)
             HeroCard {
-                ProgressRing(fraction: need.map { min(1, $0.asleepMin / max($0.needMin, 1)) } ?? 0, tint: tint, lineWidth: 16) {
+                ProgressRing(fraction: goal.map { min(1, $0.asleep / max($0.minutes, 1)) } ?? 0, tint: tint, lineWidth: 16) {
                     VStack(spacing: 2) {
                         Text(asleep.map { DayMath.hm($0) } ?? "—")
                             .font(.system(size: 30, weight: .bold).monospacedDigit())
@@ -446,15 +446,13 @@ struct SleepDetailView: View {
                 }
                 .frame(width: 168, height: 168)
                 VStack(alignment: .leading, spacing: 10) {
-                    if let n = need {
-                        Text("\(Int((n.asleepMin / max(n.needMin, 1) * 100).rounded()))% of your sleep need")
-                            .font(.system(size: 22, weight: .bold)).foregroundStyle(StrandPalette.textPrimary)
-                        Text(n.isOfficial ? "WHOOP target · \(DayMath.hm(n.needMin))"
-                                           : "Historical performance target · \(DayMath.hm(n.needMin))")
-                            .font(.system(size: 14)).foregroundStyle(StrandPalette.textSecondary)
-                        Text(n.isOfficial ? importedDebt.map { "WHOOP import · Sleep debt \(DayMath.hm($0))" } ?? "WHOOP import"
-                                          : "NOOP sleep performance")
-                            .font(.system(size: 11)).foregroundStyle(StrandPalette.textTertiary)
+                    if let g = goal {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("\(Int((g.asleep / max(g.minutes, 1) * 100).rounded()))%")
+                                .font(.system(size: 34, weight: .bold).monospacedDigit()).foregroundStyle(StrandPalette.textPrimary)
+                            Text("of \(DayMath.hm(g.minutes)) \(g.name)")
+                                .font(.system(size: 14)).foregroundStyle(StrandPalette.textSecondary)
+                        }
                     } else {
                         Text("No sleep recorded").font(.system(size: 22, weight: .bold)).foregroundStyle(StrandPalette.textTertiary)
                     }
@@ -463,36 +461,23 @@ struct SleepDetailView: View {
                     }
                 }
             }
+            if !key.isEmpty { SleepPlanRow(day: key) }
             nightTimeline
-            if !key.isEmpty { SleepNeedCard(day: key) }
             DetailGrid {
-                DetailTile(title: "Hours of sleep", value: asleep.map { DayMath.hm($0) },
-                         caption: onsetWake.map { "Asleep \(DayMath.clock($0.onset, in: nightZone)) → \(DayMath.clock($0.wake, in: nightZone))" },
-                         tint: tint, spark: DayMath.series(days, upTo: key) { $0.totalSleepMin })
                 let c = consistency
                 DetailTile(title: "Consistency", value: c.map { "\(Int($0.score.rounded()))" }, unit: c == nil ? nil : "%",
-                         caption: c.map { "Bed ±\(Int($0.bedSD.rounded())) min · wake ±\(Int($0.wakeSD.rounded())) min" } ?? "Needs 3+ nights",
+                         caption: c.map { "Bed ±\(Int($0.bedSD.rounded()))m · wake ±\(Int($0.wakeSD.rounded()))m" },
                          tint: StrandPalette.accent)
-                DetailTile(title: "Efficiency", value: d?.efficiency.map { String(format: "%.0f", $0) }, unit: "%",
-                         caption: "Time asleep while in bed", tint: StrandPalette.statusPositive,
-                         spark: DayMath.series(days, upTo: key) { $0.efficiency })
+                DetailTile(title: "Efficiency", value: d?.efficiency.map { String(format: "%.0f", $0) }, unit: "%", tint: StrandPalette.statusPositive)
                 let rest = (d?.deepMin ?? 0) + (d?.remMin ?? 0)
-                DetailTile(title: "Restorative sleep", value: d?.totalSleepMin == nil ? nil : DayMath.hm(rest),
-                         caption: asleep.flatMap { $0 > 0 ? String(format: "%.0f%% of the night (deep + REM)", rest / $0 * 100) : nil },
+                DetailTile(title: "Restorative", value: d?.totalSleepMin == nil ? nil : DayMath.hm(rest),
+                         caption: asleep.flatMap { $0 > 0 ? String(format: "%.0f%% deep + REM", rest / $0 * 100) : nil },
                          tint: StrandPalette.sleepDeep)
-                DetailTile(title: "Deep sleep", value: d?.deepMin.map { DayMath.hm($0) }, tint: StrandPalette.sleepDeep,
-                         spark: DayMath.series(days, upTo: key) { $0.deepMin })
-                DetailTile(title: "REM sleep", value: d?.remMin.map { DayMath.hm($0) }, tint: StrandPalette.sleepREM,
-                         spark: DayMath.series(days, upTo: key) { $0.remMin })
-                DetailTile(title: "Light sleep", value: d?.lightMin.map { DayMath.hm($0) }, tint: StrandPalette.sleepLight)
                 DetailTile(title: "Disturbances", value: d?.disturbances.map(String.init),
-                         caption: d?.disturbances == nil ? nil : "Times you woke during the night",
                          tint: StrandPalette.sleepAwake)
-                DetailTile(title: "Resting HR & HRV", value: d?.restingHr.map { "\($0)" }, unit: "bpm",
-                         caption: d?.avgHrv.map { "HRV \(Int($0.rounded())) ms during sleep" }, tint: StrandPalette.metricRose)
+                DetailTile(title: "Resting HR", value: d?.restingHr.map { "\($0)" }, unit: "bpm",
+                         caption: d?.avgHrv.map { "HRV \(Int($0.rounded())) ms" }, tint: StrandPalette.metricRose)
             }
-            Text("Sleep stress isn't shown: it needs a stress model that NOOP doesn't have yet.")
-                .font(.system(size: 11)).foregroundStyle(StrandPalette.textTertiary)
         }
         .task(id: "\(key)-\(repo.dataVersion)") { await load() }
     }
@@ -507,11 +492,7 @@ struct SleepDetailView: View {
             let fell = asleepIvs.first?.start
             let woke = asleepIvs.last?.end
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text("Night timeline").font(.system(size: 17, weight: .semibold)).foregroundStyle(StrandPalette.textPrimary)
-                    Spacer()
-                    Text("Move across the night to see the stage, minute by minute").font(.system(size: 12)).foregroundStyle(StrandPalette.textTertiary)
-                }
+                Text("Night").font(.system(size: 17, weight: .semibold)).foregroundStyle(StrandPalette.textPrimary)
                 HStack(spacing: NoopMetrics.gap) {
                     timeStat("Fell asleep", clockAt(origin, fell), StrandPalette.sleepLight)
                     timeStat("Woke up", clockAt(origin, woke), StrandPalette.accent)
@@ -526,9 +507,8 @@ struct SleepDetailView: View {
             .strandSurface()
         } else if tonight != nil {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Night timeline").font(.system(size: 17, weight: .semibold)).foregroundStyle(StrandPalette.textPrimary)
-                Text("Stage timeline unavailable: this night has stage totals only (an import), so the order of stages isn't known. Nights scored from your strap show their estimated timeline.")
-                    .font(.system(size: 12)).foregroundStyle(StrandPalette.textTertiary).fixedSize(horizontal: false, vertical: true)
+                Text("Night").font(.system(size: 17, weight: .semibold)).foregroundStyle(StrandPalette.textPrimary)
+                Text("Stage totals only").font(.system(size: 12)).foregroundStyle(StrandPalette.textTertiary)
             }
             .padding(NoopMetrics.cardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -537,6 +517,18 @@ struct SleepDetailView: View {
     }
 
     private var d0: DailyMetric? { day }
+
+    /// What the night is measured against, one number: WHOOP's reported need on imported nights, else the target set
+    /// the evening before, else (no estimate) the usual sleep.
+    private var goal: (asleep: Double, minutes: Double, name: String)? {
+        guard let n = need else { return nil }
+        if n.isOfficial { return (n.asleepMin, n.needMin, "need") }
+        if repo.sleepNeedNights[key] != nil, let eve = SleepNeed.previousDate(key),
+           let target = repo.sleepEstimate(on: eve, age: profile.sleepNeedAge)?.upcomingMin {
+            return (n.asleepMin, target, "target")
+        }
+        return (n.asleepMin, n.needMin, "usual")
+    }
 
     private func clockAt(_ origin: TimeInterval?, _ offset: TimeInterval?) -> String {
         guard let origin, let offset else { return "—" }
@@ -588,9 +580,7 @@ struct SleepDetailView: View {
                                               asleep: repo.official[key]?.totalSleepMin, recentAsleep: []),
            imported.isOfficial {
             need = imported
-            importedDebt = debt.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         } else {
-            importedDebt = nil
             need = SleepNeed.summarize(officialNeed: nil, officialDebt: nil,
                                        asleep: day?.totalSleepMin, recentAsleep: recent)
         }

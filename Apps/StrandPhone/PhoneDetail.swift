@@ -93,7 +93,7 @@ struct PhoneDetailView: View {
         let tint = StrandPalette.sleepLight
         let stageTotal = [v["lightMin"], v["deepMin"], v["remMin"], v["awakeMin"]].compactMap { $0 }.reduce(0, +)
         return VStack(alignment: .leading, spacing: 14) {
-            StrandWidget("Sleep performance", symbol: "bed.double.fill", tint: tint) {
+            StrandWidget("Sleep vs your usual", symbol: "bed.double.fill", tint: tint) {
                 VStack(spacing: 10) {
                     ProgressRing(fraction: (perf ?? 0) / 100, tint: tint, lineWidth: 14) {
                         Text(perf.map { "\(Int($0.rounded()))%" } ?? "—")
@@ -101,7 +101,7 @@ struct PhoneDetailView: View {
                             .foregroundStyle(perf == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
                     }
                     .frame(width: 150, height: 150)
-                    Text(asleep.map { a in need.map { "\(hm(a)) of \(hm($0)) needed" } ?? "\(hm(a)) asleep" } ?? "No sleep recorded")
+                    Text(asleep.map { a in need.map { "\(hm(a)) asleep · your usual \(hm($0))" } ?? "\(hm(a)) asleep" } ?? "No sleep recorded")
                         .font(.system(size: 17, weight: .semibold)).foregroundStyle(StrandPalette.textPrimary)
                 }
                 .frame(maxWidth: .infinity)
@@ -109,10 +109,13 @@ struct PhoneDetailView: View {
             if let target = v["sleepTargetMin"] {
                 let tracked = v["sleepDebtCoveredNights"].map { "\(Int($0)) of 7 nights tracked" }
                 card("Next sleep target", note: tracked) {
-                    row("Target after this night", hm(target))
-                    row("Adult baseline", v["sleepBaselineMin"].map(hm))
-                    if let catchUp = v["sleepCatchUpMin"], catchUp > 0 { row("Catch-up", hm(catchUp)) }
-                    row("Estimated 7-night sleep debt", v["sleepDebtMin"].map(hm))
+                    row("Target", hm(target))
+                    row("Baseline", v["sleepBaselineMin"].map(hm))
+                    let partial = v["sleepExertionCoverage"].map { $0 < 0.8 } ?? false
+                    row("Exertion", v["sleepExertionMin"].map { (partial ? "≥ +" : "+") + hm($0) })
+                    row("Catch-up", v["sleepCatchUpMin"].map { "+" + hm($0) })
+                    row("Sleep debt", v["sleepDebtMin"].map(hm))
+                    row("Debt after", v["sleepDebtAfterTargetMin"].map(hm))
                 }
             }
             card("Night") {

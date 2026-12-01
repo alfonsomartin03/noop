@@ -258,12 +258,12 @@ public struct SmartWakeDecider: Sendable {
             if hrRun {
                 fired = true
                 return .fireEarly(record(.sleepGoal, now: now, baseline: baseline,
-                                         reason: "Reached \(pct)% of your sleep need; heart rate rose for \(Int(sustained)) s"))
+                                         reason: "Reached \(pct)% of your sleep target; heart rate rose for \(Int(sustained)) s"))
             }
             if now.timeIntervalSince(goalReachedAt!) >= policy.goalGraceSeconds {
                 fired = true
                 return .fireEarly(record(.sleepGoalGrace, now: now, baseline: baseline,
-                                         reason: "Reached \(pct)% of your sleep need"))
+                                         reason: "Reached \(pct)% of your sleep target"))
             }
             return .wait
         }

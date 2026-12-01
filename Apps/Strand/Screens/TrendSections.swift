@@ -505,19 +505,19 @@ struct TrendCardGridLayout: Layout {
 /// Sleep over time: how long, how efficiently, and how the stages split.
 struct SleepTrendsView: View {
     @EnvironmentObject var repo: Repository
-    var body: some View { SleepTrendsContent(days: repo.days, loaded: repo.loaded, noopDays: Array(repo.estimates.values)) }
+    var body: some View { SleepTrendsContent(days: repo.days, loaded: repo.loaded, showsDebt: true) }
 }
 
 struct SleepTrendsContent: View {
     let days: [DailyMetric]
     let loaded: Bool
-    /// Computed NOOP rows only; imported need/performance never enters this estimate.
-    var noopDays: [DailyMetric] = []
+    /// The sleep-debt graph reads the repository; renders without one leave it out.
+    var showsDebt = false
     @State private var range: TrendRange
 
     /// `initialRange` lets previews and render checks open on any range (the control still changes it).
-    init(days: [DailyMetric], loaded: Bool, noopDays: [DailyMetric] = [], initialRange: TrendRange = .month) {
-        self.days = days; self.loaded = loaded; self.noopDays = noopDays
+    init(days: [DailyMetric], loaded: Bool, showsDebt: Bool = false, initialRange: TrendRange = .month) {
+        self.days = days; self.loaded = loaded; self.showsDebt = showsDebt
         _range = State(initialValue: initialRange)
     }
 
@@ -543,6 +543,7 @@ struct SleepTrendsContent: View {
                 let change = { (v: @escaping (DailyMetric) -> Double?, s: TrendSeries, unit: String, tol: Double, f: @escaping (Double) -> String) in
                     TrendWindow.change(days, v, series: s, anchor: anchor, unit: unit, tolerance: tol, format: f)
                 }
+                if showsDebt { SleepDebtTrend(range: range) }
                 TrendSummaryRow {
                     TrendStat(label: "Average asleep", value: duration.mean.map(Self.hoursText), caption: "per night",
                               symbol: "bed.double.fill", accent: StrandPalette.sleepLight,
@@ -560,25 +561,17 @@ struct SleepTrendsContent: View {
                 }
                 TrendLineCard(title: "Time asleep", unit: "", series: duration, gradient: TrendWindow.gradient(StrandPalette.sleepLight),
                               valueRange: TrendWindow.valueRange(duration.points, fallback: 4...10), format: Self.hoursText, note: "hours")
-                TrendCardGrid {
-                    let perf = TrendWindow.resolve(SleepPerformance.series(noopDays).compactMap { p in
-                        TrendWindow.date(p.day).map { TrendPoint(date: $0, value: p.value) } }, range: range, anchor: anchor)
-                    TrendLineCard(title: "Sleep performance", unit: "%", series: perf, gradient: TrendWindow.gradient(StrandPalette.sleepLight),
-                                  valueRange: 0...100, note: "NOOP estimate · hours vs estimated need")
-                    TrendLineCard(title: "Sleep efficiency", unit: "%", series: efficiency, gradient: TrendWindow.gradient(StrandPalette.statusPositive),
-                                  valueRange: TrendWindow.valueRange(efficiency.points, fallback: 60...100))
-                    TrendCard(title: "Sleep stages", caption: stages.caption, value: stages.totalText, valueLabel: "staged, average",
-                              accent: StrandPalette.sleepDeep) {
-                        if stages.buckets.count >= 2 {
-                            StageChart(window: stages)
-                        } else {
-                            TrendEmptyChart(count: stages.buckets.count)
-                        }
-                    } footer: {
-                        TrendFooter(StageWindow.Stage.allCases.map { s in
-                            (s.title, stages.mean(s).map { "\(DayMath.hm($0)) · \(stages.share(s))%" } ?? "—")
-                        }, accent: StrandPalette.sleepDeep)
+                TrendCard(title: "Sleep stages", caption: stages.caption, value: stages.totalText, valueLabel: "staged, average",
+                          accent: StrandPalette.sleepDeep) {
+                    if stages.buckets.count >= 2 {
+                        StageChart(window: stages)
+                    } else {
+                        TrendEmptyChart(count: stages.buckets.count)
                     }
+                } footer: {
+                    TrendFooter(StageWindow.Stage.allCases.map { s in
+                        (s.title, stages.mean(s).map { "\(DayMath.hm($0)) · \(stages.share(s))%" } ?? "—")
+                    }, accent: StrandPalette.sleepDeep)
                 }
             }
         }
