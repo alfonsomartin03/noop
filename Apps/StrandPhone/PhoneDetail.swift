@@ -106,6 +106,15 @@ struct PhoneDetailView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
+            if let target = v["sleepTargetMin"] {
+                let tracked = v["sleepDebtCoveredNights"].map { "\(Int($0)) of 7 nights tracked" }
+                card("Next sleep target", note: tracked) {
+                    row("Target after this night", hm(target))
+                    row("Adult baseline", v["sleepBaselineMin"].map(hm))
+                    if let catchUp = v["sleepCatchUpMin"], catchUp > 0 { row("Catch-up", hm(catchUp)) }
+                    row("Estimated 7-night sleep debt", v["sleepDebtMin"].map(hm))
+                }
+            }
             card("Night") {
                 row("Fell asleep around", v["sleepStartTs"].map(time))
                 row("Woke up", v["sleepEndTs"].map(time))

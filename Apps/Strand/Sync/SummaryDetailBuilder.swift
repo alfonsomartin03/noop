@@ -8,6 +8,19 @@ import StrandAnalytics
 /// each zone) plus a short workout list. No samples or curves leave the Mac (owner display rule, 2026-11-27).
 @MainActor
 enum SummaryDetailBuilder {
+    static func sleepNeedValues(day: String, nights: [String: Double], age: Int?) -> [String: Double] {
+        guard let estimate = SleepNeed.estimate(endingOn: day, asleepByDay: nights, age: age) else { return [:] }
+        var values = [
+            "sleepNeedModel": Double(SleepNeed.modelVersion),
+            "sleepTargetMin": estimate.upcomingMin,
+            "sleepBaselineMin": estimate.baseMin,
+            "sleepCatchUpMin": estimate.catchUpMin,
+            "sleepDebtCoveredNights": Double(estimate.coveredNights)
+        ]
+        values["sleepDebtMin"] = estimate.debtMin
+        return values
+    }
+
     static func build(day key: String, repo: Repository, profile: ProfileStore) async -> SummaryDetail? {
         guard let r = DayMath.range(key) else { return nil }
         let metric = repo.days.first { $0.day == key }
@@ -35,14 +48,13 @@ enum SummaryDetailBuilder {
         }
         // Late data can reach an old day: look back far enough to include it.
         let age = max(0, Int(Date().timeIntervalSince1970) - r.from) / 86_400 + 2
-        let needMin = await repo.series(key: "sleep_need_min", source: repo.deviceId, days: max(30, age)).first { $0.day == key }?.value
-        let debt = await repo.series(key: "sleep_debt_min", source: repo.deviceId, days: max(30, age)).first { $0.day == key }?.value
-        let recent = repo.days.filter { $0.day < key }.suffix(14).compactMap(\.totalSleepMin)
-        if let need = SleepNeed.summarize(officialNeed: needMin, officialDebt: debt, asleep: metric?.totalSleepMin,
-                                          recentAsleep: recent) {
+        let recent = repo.estimates.values.filter { $0.day < key }.sorted { $0.day < $1.day }.suffix(14).compactMap(\.totalSleepMin)
+        if let need = SleepNeed.summarize(officialNeed: nil, officialDebt: nil,
+                                          asleep: repo.estimates[key]?.totalSleepMin, recentAsleep: recent) {
             v["sleepNeedMin"] = need.needMin.rounded()
-            v["sleepPerformance"] = min(100, (need.asleepMin / max(need.needMin, 1) * 100)).rounded()
+            v["sleepPerformance"] = min(100, (need.asleepMin / need.needMin * 100)).rounded()
         }
+        v.merge(sleepNeedValues(day: key, nights: repo.sleepNeedNights, age: profile.sleepNeedAge)) { lhs, _ in lhs }
 
         // Workouts that started on this day.
         let workouts = await repo.workoutRows(days: max(60, age))

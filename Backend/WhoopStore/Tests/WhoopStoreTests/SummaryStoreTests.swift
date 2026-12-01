@@ -107,6 +107,40 @@ final class SummaryStoreTests: XCTestCase {
         XCTAssertTrue(missing.isEmpty)
     }
 
+    func testSleepNeedRefreshRevisesExistingPhoneHistoryAndClearsUnavailableDebt() async throws {
+        let mac = try await WhoopStore.inMemory()
+        let phone = try await WhoopStore.inMemory()
+        let key = "2026-11-25"
+        _ = try await mac.upsertDailyMetrics([day(key, recovery: 70)], deviceId: dev)
+        try await mac.setSummaryDetail(deviceId: dev, day: key,
+                                       detail: SummaryDetail(values: ["sleepPerformance": 85], workouts: []))
+        let first = try await mac.dailySummaries(deviceId: dev, since: 0)
+        let revision = try XCTUnwrap(first.first?.revision)
+        try await phone.cacheSummaries(first)
+
+        let complete = [key: ["sleepTargetMin": 480.0, "sleepDebtMin": 120, "sleepDebtCoveredNights": 7]]
+        try await mac.refreshSleepNeedDetails(deviceId: dev, byDay: complete)
+        let changed = try await mac.dailySummaries(deviceId: dev, since: revision)
+        XCTAssertEqual(changed.count, 1)
+        let update = try XCTUnwrap(changed.first)
+        XCTAssertEqual(update.values["sleepDebtMin"], 120)
+        XCTAssertEqual(update.values["sleepPerformance"], 85)
+        try await phone.cacheSummaries(changed)
+
+        try await mac.refreshSleepNeedDetails(deviceId: dev, byDay: complete)
+        let duplicate = try await mac.dailySummaries(deviceId: dev, since: update.revision)
+        XCTAssertTrue(duplicate.isEmpty)
+
+        try await mac.refreshSleepNeedDetails(deviceId: dev, byDay: [key: ["sleepTargetMin": 450, "sleepDebtCoveredNights": 4]])
+        let partial = try await mac.dailySummaries(deviceId: dev, since: update.revision)
+        try await phone.cacheSummaries(partial)
+        let cachedRows = try await phone.cachedSummaries()
+        let cached = try XCTUnwrap(cachedRows.first)
+        XCTAssertNil(cached.values["sleepDebtMin"])
+        XCTAssertEqual(cached.values["sleepDebtCoveredNights"], 4)
+        XCTAssertEqual(cached.values["sleepPerformance"], 85)
+    }
+
     func testOldCachedSummariesWithoutWorkoutsStillDecode() throws {
         let json = #"{"day":"2026-11-25","revision":1,"changedAt":1,"values":{"recovery":70},"coverage":{},"removed":false}"#
         let s = try JSONDecoder().decode(DailySummary.self, from: Data(json.utf8))

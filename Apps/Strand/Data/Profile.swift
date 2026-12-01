@@ -13,7 +13,7 @@ final class ProfileStore: ObservableObject {
     @Published var heightCm: Double { didSet { d.set(heightCm, forKey: K.height) } }
     /// 0 = auto-estimate from age.
     @Published var hrMaxOverride: Int { didSet { d.set(hrMaxOverride, forKey: K.hrMax) } }
-    /// Optional; used only by the Health functional-age model (#49) for a continuous age without birthday steps.
+    /// Optional birth date for functional age and sleep-need eligibility.
     @Published var birthDate: Date? {
         didSet {
             if let b = birthDate { d.set(b.timeIntervalSince1970, forKey: K.birth) } else { d.removeObject(forKey: K.birth) }
@@ -26,6 +26,12 @@ final class ProfileStore: ObservableObject {
         guard let b = birthDate, let years = Calendar.current.dateComponents([.year], from: b, to: now).year,
               (13...100).contains(years), years != age else { return }
         age = years
+    }
+
+    /// Uses the declared profile age when present. A new profile's default HR age is only a fallback.
+    var sleepNeedAge: Int? {
+        if let birthDate { return Calendar.current.dateComponents([.year], from: birthDate, to: Date()).year }
+        return d.object(forKey: K.age) == nil ? nil : age
     }
 
     /// Optional measured VO₂max (ml/kg/min) with its test method and date; used only by the functional-age model (#49).

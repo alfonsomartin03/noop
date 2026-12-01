@@ -394,6 +394,7 @@ struct SleepDetailView: View {
 
     @State private var sessions: [CachedSleepSession] = []
     @State private var need: SleepNeed.Summary?
+    @State private var importedDebt: Double?
 
     private var key: String { day?.day ?? "" }
 
@@ -448,10 +449,11 @@ struct SleepDetailView: View {
                     if let n = need {
                         Text("\(Int((n.asleepMin / max(n.needMin, 1) * 100).rounded()))% of your sleep need")
                             .font(.system(size: 22, weight: .bold)).foregroundStyle(StrandPalette.textPrimary)
-                        Text(n.debtMin < 1 ? "You met your need of \(DayMath.hm(n.needMin))."
-                                           : "Short by \(DayMath.hm(n.debtMin)) against a need of \(DayMath.hm(n.needMin)).")
+                        Text(n.isOfficial ? "WHOOP target · \(DayMath.hm(n.needMin))"
+                                           : "Historical performance target · \(DayMath.hm(n.needMin))")
                             .font(.system(size: 14)).foregroundStyle(StrandPalette.textSecondary)
-                        Text(n.isOfficial ? "WHOOP score" : "NOOP estimate: the larger of 7.5 h and your recent average")
+                        Text(n.isOfficial ? importedDebt.map { "WHOOP import · Sleep debt \(DayMath.hm($0))" } ?? "WHOOP import"
+                                          : "NOOP sleep performance")
                             .font(.system(size: 11)).foregroundStyle(StrandPalette.textTertiary)
                     } else {
                         Text("No sleep recorded").font(.system(size: 22, weight: .bold)).foregroundStyle(StrandPalette.textTertiary)
@@ -462,6 +464,7 @@ struct SleepDetailView: View {
                 }
             }
             nightTimeline
+            if !key.isEmpty { SleepNeedCard(day: key) }
             DetailGrid {
                 DetailTile(title: "Hours of sleep", value: asleep.map { DayMath.hm($0) },
                          caption: onsetWake.map { "Asleep \(DayMath.clock($0.onset, in: nightZone)) → \(DayMath.clock($0.wake, in: nightZone))" },
@@ -573,10 +576,24 @@ struct SleepDetailView: View {
         guard let r = DayMath.range(key) else { return }
         // The merged list (WHOOP import plus the strap's own scored nights), so on-device nights have their real times.
         sessions = repo.sleeps.filter { $0.endTs >= r.from - 8 * 86_400 && $0.startTs <= r.to + 12 * 3_600 }
-        let needMin = await repo.series(key: "sleep_need_min", source: repo.deviceId, days: 30).first { $0.day == key }?.value
-        let debt = await repo.series(key: "sleep_debt_min", source: repo.deviceId, days: 30).first { $0.day == key }?.value
+        let loadedKey = key
+        let store = await repo.storeHandle()
+        let needMin = (try? await store?.metricSeries(deviceId: repo.deviceId, key: "sleep_need_min",
+                                                      from: loadedKey, to: loadedKey))?.first?.value
+        let debt = (try? await store?.metricSeries(deviceId: repo.deviceId, key: "sleep_debt_min",
+                                                   from: loadedKey, to: loadedKey))?.first?.value
+        guard !Task.isCancelled, loadedKey == key else { return }
         let recent = days.filter { $0.day < key }.suffix(14).compactMap(\.totalSleepMin)
-        need = SleepNeed.summarize(officialNeed: needMin, officialDebt: debt, asleep: day?.totalSleepMin, recentAsleep: recent)
+        if let imported = SleepNeed.summarize(officialNeed: needMin, officialDebt: debt,
+                                              asleep: repo.official[key]?.totalSleepMin, recentAsleep: []),
+           imported.isOfficial {
+            need = imported
+            importedDebt = debt.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        } else {
+            importedDebt = nil
+            need = SleepNeed.summarize(officialNeed: nil, officialDebt: nil,
+                                       asleep: day?.totalSleepMin, recentAsleep: recent)
+        }
     }
 }
 

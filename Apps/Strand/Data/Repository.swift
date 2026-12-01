@@ -24,6 +24,7 @@ final class Repository: ObservableObject {
     /// NOOP's own sleep sessions of every kind (primary, interrupted, nap, uncertain) for the last few days, one row per
     /// episode — the sleep screen's session list and correction controls read this.
     @Published var recentSleepEpisodes: [CachedSleepSession] = []
+    @Published private(set) var sleepNeedNights: [String: Double] = [:]
     @Published var loaded = false
     /// Bumped whenever new strap data lands in the store; screens key their loads on it.
     @Published var dataVersion = 0
@@ -55,6 +56,7 @@ final class Repository: ObservableObject {
     private struct Rows: Sendable {
         let imported: [DailyMetric], computed: [DailyMetric]
         let impSleep: [CachedSleepSession], compSleep: [CachedSleepSession]
+        let sleepNeedNights: [String: Double]
         let readAt: Date
     }
 
@@ -102,11 +104,15 @@ final class Repository: ObservableObject {
         let toDay = dayString(now.addingTimeInterval(86_400))
         let nowTs = Int(now.timeIntervalSince1970)
         let lo = nowTs - nDays * 86_400, hi = nowTs + 86_400
+        let frontier = (try? await store.latestHRSampleTs(deviceId: deviceId)) ?? 0
+        let computedSleep = (try? await store.sleepSessions(deviceId: computedDeviceId, from: lo, to: hi, limit: 4000)) ?? []
         return Rows(
             imported: (try? await store.dailyMetrics(deviceId: deviceId, from: fromDay, to: toDay)) ?? [],
             computed: (try? await store.dailyMetrics(deviceId: computedDeviceId, from: fromDay, to: toDay)) ?? [],
             impSleep: (try? await store.sleepSessions(deviceId: deviceId, from: lo, to: hi, limit: 4000)) ?? [],
-            compSleep: (try? await store.sleepSessions(deviceId: computedDeviceId, from: lo, to: hi, limit: 4000)) ?? [],
+            compSleep: computedSleep,
+            sleepNeedNights: SleepNeed.observedSleep(episodes: computedSleep, knownThrough: min(nowTs, frontier),
+                                                     dayForTimestamp: AnalyticsEngine.dayString),
             readAt: now)
     }
 
@@ -156,6 +162,7 @@ final class Repository: ObservableObject {
         assign(\.officialDays, Set(imported.map(\.day)))
         assign(\.official, Dictionary(imported.map { ($0.day, $0) }, uniquingKeysWith: { _, b in b }))
         assign(\.estimates, Dictionary(computed.map { ($0.day, $0) }, uniquingKeysWith: { _, b in b }))
+        assign(\.sleepNeedNights, rows.sleepNeedNights)
         assign(\.loaded, true)
     }
 

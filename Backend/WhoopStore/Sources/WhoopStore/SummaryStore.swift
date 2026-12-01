@@ -28,6 +28,11 @@ public struct DailySummary: Equatable, Codable, Sendable {
         self.coverage = coverage; self.removed = removed; self.workouts = workouts
     }
 
+    static let sleepNeedDetailKeys: Set<String> = [
+        "sleepNeedModel", "sleepTargetMin", "sleepBaselineMin", "sleepCatchUpMin",
+        "sleepDebtMin", "sleepDebtCoveredNights"
+    ]
+
     public static let units: [String: String] = [
         "recovery": "%", "strain": "strain (0–21)", "totalSleepMin": "min", "efficiency": "%",
         "deepMin": "min", "remMin": "min", "lightMin": "min", "disturbances": "count",
@@ -35,6 +40,8 @@ public struct DailySummary: Equatable, Codable, Sendable {
         "skinTempDevC": "°C vs baseline", "exerciseCount": "count",
         // Detail (summaryDetail)
         "sleepNeedMin": "min", "sleepPerformance": "%", "timeInBedMin": "min", "awakeMin": "min",
+        "sleepNeedModel": "version", "sleepTargetMin": "min", "sleepBaselineMin": "min",
+        "sleepCatchUpMin": "min", "sleepDebtMin": "min", "sleepDebtCoveredNights": "count",
         "sleepStartTs": "unix s", "sleepEndTs": "unix s", "kcal": "kcal", "avgHr": "bpm", "maxHr": "bpm",
         "activeMin": "min", "zone1Min": "min", "zone2Min": "min", "zone3Min": "min", "zone4Min": "min", "zone5Min": "min",
     ]
@@ -147,6 +154,32 @@ extension WhoopStore {
                 INSERT INTO summaryDetail (deviceId, day, payloadJSON) VALUES (?, ?, ?)
                 ON CONFLICT(deviceId, day) DO UPDATE SET payloadJSON = excluded.payloadJSON
                 """, arguments: [deviceId, day, json])
+        }
+    }
+
+    /// Refresh only the sleep-need fields of existing detail rows. Earlier corrections can affect
+    /// several later wake dates without changing their other scores. The normal summary digest
+    /// detects these updates and sends new revisions to phones that already cached those days.
+    public func refreshSleepNeedDetails(deviceId: String, byDay: [String: [String: Double]]) async throws {
+        try syncWrite { db in
+            let encoder = JSONEncoder()
+            let decoder = JSONDecoder()
+            let keys = DailySummary.sleepNeedDetailKeys
+            let rows = try Row.fetchAll(db, sql: "SELECT day, payloadJSON FROM summaryDetail WHERE deviceId = ?",
+                                        arguments: [deviceId])
+            for row in rows {
+                let day: String = row["day"]
+                let json: String = row["payloadJSON"]
+                guard let detail = try? decoder.decode(SummaryDetail.self, from: Data(json.utf8)) else { continue }
+                let new = byDay[day, default: [:]].filter { keys.contains($0.key) && $0.value.isFinite }
+                let old = detail.values.filter { keys.contains($0.key) }
+                guard old != new else { continue }
+                let remaining = detail.values.filter { !keys.contains($0.key) }
+                let updated = SummaryDetail(values: remaining.merging(new) { lhs, _ in lhs }, workouts: detail.workouts)
+                let encoded = String(decoding: try encoder.encode(updated), as: UTF8.self)
+                try db.execute(sql: "UPDATE summaryDetail SET payloadJSON = ? WHERE deviceId = ? AND day = ?",
+                               arguments: [encoded, deviceId, day])
+            }
         }
     }
 

@@ -12,6 +12,16 @@ Evidence labels used below:
 
 Workout detection and strain are covered separately in [WORKOUT_STRAIN_REPORT.md](archive/WORKOUT_STRAIN_REPORT.md).
 
+## Sleep need and debt, version 1
+
+NOOP starts with a 450-minute adult planning baseline. The profile age establishes adult eligibility. Unknown age uses the labeled adult default. [Adult sleep consensus](https://aasm.org/resources/pdf/adultsleepdurationconsensus.pdf) supplies population guidance. The 450-minute choice, debt window, and credit caps are provisional NOOP settings.
+
+Each observation spans consecutive main wakes on the wearer's local calendar. The model requires both main sleep periods to have at least 90% known stage time and an hour of elapsed time after wake covered by the synced data frontier. Wake-to-wake spans must be 12–36 elapsed hours. It totals known sleep seconds and counts overlapping confirmed naps only once. Missed naps and gaps outside the main sleep periods can still bias the estimate.
+
+The seven-night ledger includes the selected date when its wake is eligible. It applies each observed night's deficit against 450 minutes, credits up to 60 minutes of surplus per night, and floors the running balance at zero. Missing nights contribute neither deficit nor credit. The app shows debt with at least five covered nights. After seven covered nights it adds up to 30 minutes of catch-up to the next target. The ledger always uses the baseline, so catch-up cannot compound debt.
+
+The Mac sends these versioned optional values in the daily summary. Existing sleep-performance comparisons use their historical denominator, and WHOOP imports retain their source. Personal calibration with adequate sleep opportunity, exertion modeling, and evaluation against independent outcomes remain tracked in [issue #107](https://github.com/alfonsomartin03/noop/issues/107).
+
 ## 1. Defects found and fixed
 
 | # | Defect (verified in code) | Fix | Where |

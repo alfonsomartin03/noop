@@ -2,55 +2,54 @@ import SwiftUI
 import StrandDesign
 import StrandAnalytics
 
-/// Sleep need — one glance: how much you slept vs how much the night asked for.
-/// Uses WHOOP's reported need/debt when imported; otherwise a labelled NOOP estimate.
 struct SleepNeedCard: View {
     @EnvironmentObject var repo: Repository
-    @State private var summary: SleepNeed.Summary?
+    @EnvironmentObject var profile: ProfileStore
+    var day: String? = nil
 
     var body: some View {
-        Group {
-            if let s = summary {
-                NoopCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("Sleep need").font(StrandFont.headline).foregroundStyle(StrandPalette.textPrimary)
-                            Spacer()
-                            Text(s.isOfficial ? "WHOOP score" : "NOOP estimate")
-                                .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
-                        }
-                        Text("\(hm(s.asleepMin)) of \(hm(s.needMin))")
-                            .font(StrandFont.bodyNumber).foregroundStyle(StrandPalette.textPrimary)
-                        ProgressView(value: min(1, s.asleepMin / s.needMin))
-                            .tint(StrandPalette.accent)
-                        Text(caption(s)).font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
-                    }
-                }
+        if let day {
+            card(on: day)
+        } else {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                card(on: Repository.dayString(context.date))
             }
         }
-        // Reloads only when the 'today' day changes, not on every refresh.
-        .task(id: repo.today?.day) { summary = await load() }
     }
 
-    private func caption(_ s: SleepNeed.Summary) -> String {
-        if s.debtMin < 1 { return s.isOfficial ? "No sleep debt." : "You met your estimated need." }
-        return s.isOfficial ? "Sleep debt: \(hm(s.debtMin))"
-                            : "Short by \(hm(s.debtMin)) last night, against your recent average."
+    private func card(on date: String) -> some View {
+        let estimate = SleepNeed.estimate(endingOn: date, asleepByDay: repo.sleepNeedNights,
+                                          age: profile.sleepNeedAge)
+        return NoopCard {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Next sleep target").font(StrandFont.headline).foregroundStyle(StrandPalette.textPrimary)
+                if let estimate {
+                    Text(DayMath.hm(estimate.upcomingMin))
+                        .font(StrandFont.bodyNumber).foregroundStyle(StrandPalette.textPrimary)
+                    Text(baseline(estimate)).font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
+                    if let debt = estimate.debtMin {
+                        Text("Estimated 7-night sleep debt · \(DayMath.hm(debt))")
+                            .font(StrandFont.subhead).foregroundStyle(StrandPalette.textPrimary)
+                    }
+                    Text(coverage(estimate)).font(StrandFont.footnote).foregroundStyle(StrandPalette.textSecondary)
+                } else {
+                    Text("The sleep-need estimate is available for adult profiles.")
+                        .font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
-    // Needs come from the WHOOP import when present; the last 14 nights feed the fallback estimate.
-    private func load() async -> SleepNeed.Summary? {
-        guard let today = repo.today else { return nil }
-        let need = await repo.series(key: "sleep_need_min", source: repo.deviceId, days: 30)
-            .first { $0.day == today.day }?.value
-        let debt = await repo.series(key: "sleep_debt_min", source: repo.deviceId, days: 30)
-            .first { $0.day == today.day }?.value
-        let recent = repo.days.suffix(14).compactMap(\.totalSleepMin)
-        return SleepNeed.summarize(officialNeed: need, officialDebt: debt,
-                                   asleep: today.totalSleepMin, recentAsleep: recent)
+    private func baseline(_ estimate: SleepNeed.Estimate) -> String {
+        let base = "Adult baseline · \(DayMath.hm(estimate.baseMin))"
+        guard estimate.catchUpMin > 0 else { return base }
+        return "\(base) + \(DayMath.hm(estimate.catchUpMin)) catch-up"
     }
 
-    private func hm(_ m: Double) -> String {
-        let t = Int(m.rounded()); return "\(t / 60)h \(t % 60)m"
+    private func coverage(_ estimate: SleepNeed.Estimate) -> String {
+        let covered = "\(estimate.coveredNights) of \(SleepNeed.debtWindowNights) nights tracked"
+        guard estimate.debtMin == nil else { return covered }
+        return "\(covered) · Debt needs \(SleepNeed.minimumCoveredNights) nights"
     }
 }
