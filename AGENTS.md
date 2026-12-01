@@ -13,9 +13,9 @@ Single LLM-maintained entry point: rules, current state, routing and file index.
 ## 1 · Snapshot
 
 - Refreshed **2026-11-20** (America/New_York), after the #25 close-out cleanup; v0.2.0 release 2026-11-27; **v1.0.0 Mac-only release 2026-11-27** (DMG, branch `release/1.0`). Planning links updated 2026-11-21; R18 + event-120 hold-outs recorded 2026-11-26.
-- **NOOP**: local-only macOS companion for WHOOP 4.0/5.0 straps. Internal target/scheme/package prefix **Strand**; bundle `com.noopapp.noop`, product `NOOP.app`, v1.0.0 (3) on `main` and `release/1.0`. `v1.0.0` = Mac-only GitHub release (drag-to-Applications DMG) built from `release/1.0`, which has no phone code; `main` carries the phone work toward a later phone + Mac version. v0.2.0 (2) was the first pre-release.
-- 397 first-party files (tracked + non-ignored untracked, excluding this file). Size hotspots: `BLEManager.swift` ~2.0k lines, `SleepStager.swift` ~1.3k, `OnboardingWizard.swift` ~1.1k, `TrendSections.swift` ~0.9k — search, don't read whole.
-- Test methods (counts in files; pass results are in §8): WhoopProtocol 196, WhoopStore 140, StrandAnalytics 515, StrandImport 14, StrandSync 49, StrandDesign 40 (2 snapshot tests need `STRAND_SNAPSHOT_DIR`), hosted StrandTests 122 (8 env-gated renders: `NOOP_RENDER_TRENDS/OVERVIEW/HEALTH/SETTINGS/ACTIVITY=1`), Python whoop_re + reverse_engineer.
+- **NOOP**: local-only macOS companion for WHOOP 4.0/5.0 straps. Internal target/scheme/package prefix **Strand**; bundle `com.noopapp.noop`, product `NOOP.app`, v1.1.0 (4) on `main`. GitHub distributes the universal Mac DMG. The same source builds the iPhone companion through Xcode. `release/1.0` retains the v1.0.0 (3) Mac-only maintenance line. v0.2.0 (2) was the first pre-release.
+- 434 first-party files (tracked + non-ignored untracked, excluding this file). Size hotspots: `BLEManager.swift` ~2.0k lines, `SleepStager.swift` ~1.3k, `OnboardingWizard.swift` ~1.1k, `TrendSections.swift` ~0.9k — search, don't read whole.
+- Test methods (counts in files; pass results are in §8): WhoopProtocol 196, WhoopStore 141, StrandAnalytics 518, StrandImport 14, StrandSync 49, StrandDesign 40 (2 snapshot tests need `STRAND_SNAPSHOT_DIR`), hosted StrandTests 123 (8 env-gated renders: `NOOP_RENDER_TRENDS/OVERVIEW/HEALTH/SETTINGS/ACTIVITY=1`), Python whoop_re + reverse_engineer.
 - Strap research (#25 and #38–#48) is **closed**; outcomes + passive backlog in `docs/reverse-engineering/EVIDENCE_MATRIX.md` §8. Open: #49 functional-age follow-ups.
 
 ## 2 · Architecture and routing
@@ -55,6 +55,9 @@ Packages (Swift tools 5.9; declare macOS 13 / iOS 17; initial five verified on i
 - Development has two workstreams. `Backend/` contains protocol decoding, storage, imports and analytics. `Apps/` contains Mac and iPhone targets, hosted tests, Bluetooth collection, shared SwiftUI and device sync. The Mac coordinates scoring and publishes `DailySummary` records for the phone. Personalized sleep need and accumulated debt are tracked in #107.
 
 ### App and UI
+
+- **Sleep need v1 (#107):** Sleep and day detail show the next target from a labeled 450-min adult baseline and estimated debt over seven wake dates. NOOP-only sleep uses adjacent main wakes and counted naps, ≥90% known stage time and a synced frontier ≥60 min past wake. Debt needs ≥5 nights. Catch-up is capped at 30 min with all seven nights covered. The ledger uses the baseline and caps per-night surplus credit at 60 min. The paired phone receives optional static fields and revised history after corrections. WHOOP imports and historical sleep performance retain their own values. Personal calibration, exertion and outcome validation remain open.
+
 
 - Sprint 2 plans coverage-aware activity detail. Phone vision (owner, 2026-11-27): iPhone = temporary collector + display of Mac-returned scores; Mac = archive + all scoring. No phone scoring or long-term phone raw history. Phone display rule (owner, 2026-11-27): basic static daily summaries only (like WHOOP): no live HR, raw readings, HR curves, hypnograms or trend charts on the phone; the Mac sends only `DailySummary` rows. Detail pages (owner, 2026-11-27) like WHOOP's are allowed: each card opens static per-day numbers.
 - `docs/sprints/PHONE_MAC_ARCHIVE.md` = plan + status of the phone work (#76–#81): implemented and simulator-tested, no hardware run; #82 (API gateways) is future backlog.
@@ -120,6 +123,8 @@ Packages (Swift tools 5.9; declare macOS 13 / iOS 17; initial five verified on i
 - A stash `stash@{0}` (issue/46 docs backup) exists in the original checkout; contents not reviewed.
 
 ## 5 · Build, configuration, runtime switches
+
+- v1.1.0 build 4 sets both app versions in `project.yml`. Sleep need v1 uses the existing profile age and adds no runtime switch.
 
 - Sync: Mac entitlement `com.apple.security.network.server` (listener only while the user turns it on); phone `NSLocalNetworkUsageDescription`; Keychain service `com.noopapp.noop.sync` (fixture launches use `…sync.fixture`).
 - `StrandPhone` (iOS 17, `com.noopapp.noop.phone`) uses Bluetooth and local-network usage descriptions and stores its outbox at `OpenWhoop/whoop.sqlite` in its own container. See BUILD.md for development signing and installation.
@@ -213,7 +218,8 @@ Format: `file` — purpose. Tests list `Suite(methods)`.
 ### `Apps/Strand/Resources`
 - `Info.plist`, `Strand.entitlements`, `Assets.xcassets/` (`Contents.json`, `AppIcon.appiconset/Contents.json` + icons).
 
-### `Apps/StrandTests` (hosted, 122)
+### `Apps/StrandTests` (hosted, 123)
+- `SleepNeedIntegrationTests` — repository sleep ledger and matching phone values from a synthetic fixture.
 - `TrendsAuditTests.swift` = `TrendWindowTests`(9) + `TrendsRenderTests`(4, env). `HeartRateCardRenderTests`(1, env), `ActivationLoadTests`(3), `SleepPairingImportTests`(2), `StrapStepsTests`(4), `ActivityTileTests`(2, 1 env), `FieldProvenanceTests`(2), `AlarmControllerTests`(35), `NightlyMaxHRVTests`(6), `BluetoothChoiceTests`(5), `CollectorBatteryTests`(2), `LivePresentationTests`(16), `HistoryAckGateTests`(5), `FunctionalAgeRenderTests`(1, env), `FunctionalAgeInputsTests`(1), `ClockResyncPolicyTests`(4), `RawHistoryArchiveTests`(7), `ProfileCardRenderTests`(1, env) + `ProfileStoreAgeTests`(1), `OutsideClickDismissTests`(4), `PhoneCollectionTests`(3), `StrandSmokeTests`(1).
 
 ### `Backend/WhoopProtocol`
@@ -227,7 +233,7 @@ Format: `file` — purpose. Tests list `Suite(methods)`.
 ### `Backend/StrandAnalytics`
 - Orchestration: `AnalyticsEngine`, `IncrementalScorer`, `CausalReplay`, `CausalReference`, `Baselines`, `MetricProvenance`, `TrendPeriodComparison`.
 - HR & load: `HRQuality`, `SupportedHR`, `HRCalibration`, `HRZones`, `ZoneTimeline`, `CardioLoad`, `StrainScorer`, `WorkoutDetector`, `WorkoutLabels`, `TrainingLog`.
-- Sleep & recovery: `SkinTemperature`, `WristWear`, `SleepStager`, `SleepSessions`, `SleepAccounting`, `SleepNeed`, `SleepState`, `SleepVitals`, `HRVAnalyzer`, `RespiratoryRate`, `RecoveryAssessment`, `RecoveryScorer`.
+- Sleep & recovery: `SkinTemperature`, `WristWear`, `SleepStager`, `SleepSessions`, `SleepAccounting`, `SleepNeed` (historical performance denominator and versioned wake-to-wake debt), `SleepState`, `SleepVitals`, `HRVAnalyzer`, `RespiratoryRate`, `RecoveryAssessment`, `RecoveryScorer`.
 - Alarms: `AlarmEngine`, `SmartWake`, `AlarmDelivery`, `AlarmHistory`. Day UI: `DayCoverage`, `DayTimeAxis`, `ActivityCoverage` (walking/running vs synced time, #83).
 - Health/highlights/check-ins: `FunctionalAgeSnapshot`, `FunctionalAgeReplay`, `FunctionalAge`, `FitnessEstimates` (`VO2MaxEstimate`, `SleepPerformance`, `SleepPairing`), `PersonalRangePosition`, `HealthMonitor`, `DataHighlights`, `CheckIns`.
 - Other: `ComparisonEngine`, `CorrelationEngine` (metric explorer), `EstimateAccuracy` (Data comparison), `StagingEvaluation`, `DetectionEvaluation` (evaluation harnesses), `StrandAnalytics` (module info).
@@ -260,6 +266,8 @@ Format: `file` — purpose. Tests list `Suite(methods)`.
 ## 8 · Verification record
 
 What is established, and how (older per-change rows are in git history and the merged PRs):
+
+- **2026-12-01 #107 initial release:** StrandAnalytics 518, WhoopStore 141, and Mac hosted 123 (8 gated skips) passed. iPhone Simulator, signed local Debug and universal signed Mac Release built. Phone history revision and removal tested in memory. §8 index check clean. No clinical or physical-device validation of the estimate.
 
 - **2026-12-01 workstreams:** relocated backend and app/device sources and updated XcodeGen, package dependencies, issue routing and guides. PASS WhoopProtocol 196, WhoopStore 140, StrandAnalytics 515, StrandImport 14, StrandDesign 40 (2 skips), StrandSync 49, macOS hosted 122 (8 skips), iPhone Simulator build and diagnostic tool manifest paths. §8 index check clean. Hardware unverified. Sleep need and accumulated debt research filed as #107.
 
@@ -334,6 +342,7 @@ git ls-files --cached --others --exclude-standard | grep -v -e '^AGENTS.md$' -e 
 
 | Date | Change | Checks / remaining |
 | --- | --- | --- |
+| 2026-12-01 | Sleep need v1 and seven-night debt estimate in Mac and iPhone summaries (#107). v1.1.0 build 4. | Analytics, store and Mac hosted suites passed. iPhone Simulator and universal Mac builds passed. Personal calibration and exertion remain open. |
 | 2026-12-01 | Split development into Backend and Apps workstreams with matching GitHub issue labels and templates. Sleep need and accumulated debt tracked in #107. | Six package suites, Mac hosted tests and iPhone Simulator build passed. Hardware unverified. |
 | 2026-11-28 | Phone/Mac robustness (#77–#81): durable receipts and batch numbers, request timeouts, pre-auth limits, restore before listening, undecoded files deleted from the phone, fragments can't swallow frames, late data refreshes old-day detail, honest phone status, no backups of phone data. | All suites + simulator round trip pass; no hardware run. |
 | 2026-11-27 | iPhone detail pages (Recovery / Sleep / Strain, static numbers like WHOOP's); Mac computes per-day detail (sleep need/times, energy, HR, zones, workouts) into the summaries; score cache tied to the Mac archive (fixes a stale cursor after a restore). | All suites pass; simulator values matched the DB copy. |
@@ -341,4 +350,3 @@ git ls-files --cached --others --exclude-standard | grep -v -e '^AGENTS.md$' -e 
 | 2026-11-27 | #80: iPhone History (1M/3M/All averages + trend lines over scored days only, month list opening a day), DST-safe day logic in `StrandSync.ScoreHistory`; year of cache ≈ 150 KB; fixed a duplicate pairing alert. | StrandSync 40; simulator averages matched the DB copy. |
 | 2026-11-27 | #78: iPhone collects with the Mac's own BLE/collection code into its outbox (foreground), syncs after each download; Mac companion mode (no strap activity) in Settings ▸ iPhone sync. | Hosted 120, both apps build; no hardware run. |
 | 2026-11-27 | #79 wired in: Mac Settings ▸ iPhone sync (receiver switch, pairing sheet with code, paired phones; network-server entitlement), iPhone pairing / Sync now / cached scores; uploads re-score like Bluetooth data. | Simulator ↔ Mac fixture pairing + 40 days of scores matched the DB copy; no real iPhone yet. |
-| 2026-11-27 | #79 scores back: schema v22; Mac serves revisioned daily summaries (NOOP scores + coverage, removed days flagged), phone caches newest per day for offline display; `PhoneSyncClient.refreshScores`. | Package + hosted tests pass; not shown in any UI yet. |

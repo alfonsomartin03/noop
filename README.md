@@ -6,7 +6,7 @@ The app is named **NOOP**. `Strand` remains the internal app target, Xcode schem
 
 ## What is in the app
 
-- **Overview** — week strip; recovery, sleep and strain detail; heart-rate day card with activation timeline and coverage; optional morning/evening check-ins; sync and processing status.
+- **Overview** — week strip; recovery, sleep and strain detail; sleep target and estimated seven-night debt; heart-rate day card with activation timeline and coverage; optional morning/evening check-ins; sync and processing status.
 - **Trends** — Scores, Sleep, Vitals, Activity and Highlights (records and streaks), with completed-period comparisons. Workout details support activity labels, perceived effort and strength sets.
 - **Health** — experimental functional age and pace, VO₂max estimate, personal-range health monitor, heart-rate activation timeline (not a stress score).
 - **Alarms** — strap alarms with an optional experimental smart-wake window and per-occurrence history.
@@ -18,7 +18,7 @@ Primary navigation is a floating pill with Overview, Trends, Health, Alarms and 
 
 For a plain-language overview of completed work, hardware evidence, and open research, see [project progress](docs/PROJECT_PROGRESS.md).
 
-The v1.0 release is Mac-only. The development branch also builds an iPhone companion that collects from the strap in the foreground, transfers data to a paired Mac over the local network, and shows daily summaries scored on the Mac.
+GitHub releases include a Mac disk image. The repository also builds an iPhone companion that collects from the strap in the foreground, transfers data to a paired Mac over the local network, and shows daily summaries scored on the Mac.
 
 ## Build and run
 

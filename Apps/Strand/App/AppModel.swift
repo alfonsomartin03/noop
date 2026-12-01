@@ -191,6 +191,7 @@ final class AppModel: ObservableObject {
             await intelligence.analyzeRecent()
             await repo.refresh()
             repo.dataVersion += 1
+            await refreshSummaryDetails()
         }
     }
 
@@ -328,10 +329,17 @@ final class AppModel: ObservableObject {
 
     // MARK: - iPhone detail (#79/#80)
 
+    private var refreshingSummaryDetails = false
+    private var syncedSleepNeedNights: [String: Double]?
+    private var syncedSleepNeedEligibility: Bool?
+
     /// Recomputes the static per-day detail the paired iPhone shows for the last 3 days, plus up to 30 older scored
     /// days that have none yet. Skipped entirely until an iPhone is paired (Mac-only users pay nothing).
     func refreshSummaryDetails() async {
-        guard !sync.phones.isEmpty, let store = await repo.storeHandle() else { return }
+        guard !sync.phones.isEmpty, !refreshingSummaryDetails else { return }
+        refreshingSummaryDetails = true
+        defer { refreshingSummaryDetails = false }
+        guard let store = await repo.storeHandle() else { return }
         let noopId = deviceId + "-noop"
         let recent = Array(repo.days.suffix(3).map(\.day))
         let rescored = intelligence.takeRecomputedDays()
@@ -339,6 +347,22 @@ final class AppModel: ObservableObject {
         for day in Array(Set(recent + missing).union(rescored)).sorted() {
             guard let detail = await SummaryDetailBuilder.build(day: day, repo: repo, profile: profile) else { continue }
             try? await store.setSummaryDetail(deviceId: noopId, day: day, detail: detail)
+        }
+
+        let nights = repo.sleepNeedNights
+        let age = profile.sleepNeedAge
+        let eligible = SleepNeed.supportsAge(age)
+        if syncedSleepNeedNights != nights || syncedSleepNeedEligibility != eligible {
+            let days = Dictionary(uniqueKeysWithValues: repo.estimates.keys.map { day in
+                (day, SummaryDetailBuilder.sleepNeedValues(day: day, nights: nights, age: age))
+            })
+            do {
+                try await store.refreshSleepNeedDetails(deviceId: noopId, byDay: days)
+                syncedSleepNeedNights = nights
+                syncedSleepNeedEligibility = eligible
+            } catch {
+                // The next refresh tries again without advancing the snapshot.
+            }
         }
     }
 

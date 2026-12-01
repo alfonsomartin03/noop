@@ -12,7 +12,7 @@ import WhoopStore
 //      trailing = total asleep, footer = REM/Deep/Light/Awake each "Xh Ym · NN%".
 //   2. A uniform grid of fixed StatTiles, each with a sparkline and a "vs typical"
 //      caption: Performance, Efficiency, Consistency, Hours vs Needed, Restorative,
-//      Respiratory, Sleep Debt.
+//      and Respiratory.
 //   3. "Stages vs typical" NoopCard — Deep/REM/Light as horizontal bars, last-night
 //      minutes with a marker at the personal typical (mean) so highs/lows pop.
 //   4. A 30-day asleep-hours ChartCard trend.
@@ -29,7 +29,7 @@ struct SleepView: View {
     private let tileColumns = [GridItem(.adaptive(minimum: 168), spacing: NoopMetrics.gap)]
 
     /// Memoized snapshot of every expensive derivation (latest Night with its intervals
-    /// resolved once, the seven metric series, the trend points, the typical means). Rebuilt
+    /// resolved once, the six metric series, the trend points, the typical means). Rebuilt
     /// only when the underlying repo data actually changes — NOT on hover/animation/1Hz HR
     /// ticks that merely re-evaluate `body`. `nil` until first build or when there's no night.
     @State private var model: SleepModel?
@@ -58,7 +58,10 @@ struct SleepView: View {
                         durationTrend(resolved)
                     }
                 } else {
-                    emptyState
+                    VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
+                        SleepNeedCard()
+                        emptyState
+                    }
                 }
             }
             // Persist the freshly-built model so subsequent renders with the same inputs hit
@@ -172,7 +175,7 @@ struct SleepView: View {
     @ViewBuilder
     private func metricGrid(_ model: SleepModel) -> some View {
         // Per-tile latest value + history series (for the sparkline) + typical mean.
-        // All seven series are computed ONCE in the model build (each is a full pass over
+        // All six series are computed ONCE in the model build (each is a full pass over
         // repo.days/repo.sleeps) — here we only read the memoized results.
         let perf  = model.performance
         let eff   = model.efficiency
@@ -180,7 +183,6 @@ struct SleepView: View {
         let need  = model.hoursVsNeeded
         let rest  = model.restorative
         let resp  = model.respiratory
-        let debt  = model.sleepDebt
 
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
             SectionHeader("Night detail", overline: "Metrics", trailing: "vs typical")
@@ -211,7 +213,7 @@ struct SleepView: View {
                     sparkColor: StrandPalette.metricCyan)
 
                 StatTile(
-                    label: "Hours vs Needed",
+                    label: "Hours vs Historical Need",
                     value: pctValue(need.latest),
                     caption: vsTypical(need.latest, need.typical, suffix: "%"),
                     accent: need.latest.map { StrandPalette.scoreInk(StrandPalette.recoveryColor(min(100, $0))) } ?? StrandPalette.textPrimary,
@@ -234,13 +236,7 @@ struct SleepView: View {
                     sparkline: spark(resp.series),
                     sparkColor: StrandPalette.metricPurple)
 
-                StatTile(
-                    label: "Sleep Debt",
-                    value: debt.latest.map { durationText($0) } ?? "—",
-                    caption: debtCaption(debt.latest),
-                    accent: debtColor(debt.latest),
-                    sparkline: spark(debt.series),
-                    sparkColor: StrandPalette.metricRose)
+
             }
         }
     }
@@ -386,7 +382,6 @@ struct SleepView: View {
             hoursVsNeeded: hoursVsNeededSeries,
             restorative: restorativeSeries,
             respiratory: respiratorySeries,
-            sleepDebt: sleepDebtSeries,
             typicalTotalMin: typicalTotalMin,
             typicalDeepMin: typicalStageMin(\.deepMin),
             typicalRemMin: typicalStageMin(\.remMin),
@@ -491,16 +486,6 @@ struct SleepView: View {
         metric { $0.respRateBpm }
     }
 
-    /// Sleep debt (minutes) per night = need − asleep, floored at 0 (no "credit").
-    private var sleepDebtSeries: Metric {
-        let need = sleepNeedMin
-        let series = repo.days.compactMap { d -> Double? in
-            guard let asleep = d.totalSleepMin, asleep > 0, need > 0 else { return nil }
-            return Swift.max(0, need - asleep)
-        }
-        return (series.last, mean(series), series)
-    }
-
     /// The personal sleep need (minutes): mean asleep, but never below a 7.5h floor so
     /// debt/performance read sensibly even for a chronically short sleeper.
     private var sleepNeedMin: Double {
@@ -575,19 +560,7 @@ struct SleepView: View {
         return "\(sign)\(num)\(suffix) vs typical"
     }
 
-    private func debtCaption(_ debt: Double?) -> String {
-        guard let debt else { return "vs need" }
-        return debt < 15 ? "On target" : "Below need"
-    }
 
-    private func debtColor(_ debt: Double?) -> Color {
-        guard let debt else { return StrandPalette.textPrimary }
-        switch debt {
-        case ..<15:  return StrandPalette.statusPositive
-        case ..<60:  return StrandPalette.statusWarning
-        default:     return StrandPalette.statusCritical
-        }
-    }
 
     private func efficiencyText(_ night: Night) -> String {
         let e = efficiencyPct(night)
@@ -696,7 +669,6 @@ private struct SleepModel {
     let hoursVsNeeded: Metric
     let restorative: Metric
     let respiratory: Metric
-    let sleepDebt: Metric
 
     let typicalTotalMin: Double?
     let typicalDeepMin: Double?
@@ -751,6 +723,7 @@ private struct Night {
 #Preview("Sleep") {
     SleepView()
         .environmentObject(Repository.previewSleep())
+        .environmentObject(ProfileStore())
         .environmentObject(LiveState())
         .frame(width: 980, height: 1180)
         .preferredColorScheme(.dark)
