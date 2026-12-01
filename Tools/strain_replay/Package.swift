@@ -5,9 +5,9 @@ let package = Package(
     name: "strain_replay",
     platforms: [.macOS(.v13)],
     dependencies: [
-        .package(path: "../../Packages/StrandAnalytics"),
-        .package(path: "../../Packages/WhoopStore"),
-        .package(path: "../../Packages/WhoopProtocol"),
+        .package(path: "../../Backend/StrandAnalytics"),
+        .package(path: "../../Backend/WhoopStore"),
+        .package(path: "../../Backend/WhoopProtocol"),
     ],
     targets: [
         .executableTarget(name: "strain_replay", dependencies: [

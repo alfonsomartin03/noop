@@ -12,8 +12,6 @@ Icon?
 build/
 DerivedData/
 .build/
-Packages/*/.build/
-Tools/*/.build/
 *.swiftpm
 .swiftpm/
 xcuserdata/

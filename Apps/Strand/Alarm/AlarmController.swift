@@ -8,7 +8,7 @@ import WhoopStore
 
 // MARK: - Interfaces (BLE, notifications, history) so the controller runs against doubles in tests
 
-// `AlarmStrapCommand` and `AlarmStrapLink` live in Strand/BLE/AlarmStrapLink.swift (shared with the iPhone target).
+// `AlarmStrapCommand` and `AlarmStrapLink` live in Apps/Strand/BLE/AlarmStrapLink.swift (shared with the iPhone target).
 
 enum AlarmNotificationOutcome: Equatable {
     case submitted(critical: Bool)

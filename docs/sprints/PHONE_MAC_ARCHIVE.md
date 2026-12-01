@@ -51,13 +51,13 @@ Rules:
 
 | Area | Planned work |
 | --- | --- |
-| `project.yml`, proposed `StrandPhone/` | Separate iOS target; the Mac target and test-host isolation unchanged. |
-| `Strand/BLE/`, `Strand/Collect/` | Reuse decoding, persist-before-ack and command safeguards on the phone; add a phone lifecycle adapter and a Mac companion mode (no scanning, reconnects, clock or alarm writes). |
-| `Packages/WhoopProtocol/` | Reused as is. |
-| `Packages/WhoopStore/` | Phone outbox (batch identity, sequence, digest, receipt state); Mac receipt table; a small table for cached returned scores. |
-| Proposed `Packages/StrandSync/` | Versioned batch envelopes, receipts, score-summary responses, replaceable transport for tests. |
-| `Strand/Data/`, `Packages/StrandAnalytics/` | Unchanged scoring on the Mac; a summary builder for what the phone displays. |
-| `Packages/StrandDesign/` | Reused for the phone screens. |
+| `project.yml`, proposed `Apps/StrandPhone/` | Separate iOS target; the Mac target and test-host isolation unchanged. |
+| `Apps/Strand/BLE/`, `Apps/Strand/Collect/` | Reuse decoding, persist-before-ack and command safeguards on the phone; add a phone lifecycle adapter and a Mac companion mode (no scanning, reconnects, clock or alarm writes). |
+| `Backend/WhoopProtocol/` | Reused as is. |
+| `Backend/WhoopStore/` | Phone outbox (batch identity, sequence, digest, receipt state); Mac receipt table; a small table for cached returned scores. |
+| Proposed `Apps/StrandSync/` | Versioned batch envelopes, receipts, score-summary responses, replaceable transport for tests. |
+| `Apps/Strand/Data/`, `Backend/StrandAnalytics/` | Unchanged scoring on the Mac; a summary builder for what the phone displays. |
+| `Apps/StrandDesign/` | Reused for the phone screens. |
 
 ## Ordered work packages
 
@@ -100,13 +100,13 @@ What this means for the phone:
 - Design option for #77, not decided: keep the outbox as raw frames (about half the size, and the Mac re-decodes with its own decoder) rather than decoded rows. Persist-before-ack still applies either way.
 - Not measured: WAL and temporary-transfer peaks on the phone, iOS file-system overhead, research capture (off on the phone; ~34 MB/day as JSONL on the Mac).
 
-**macOS-only code inventory (2026-11-27).** Found by searching `Strand/` for AppKit, notification, file-panel and window APIs, then compiling `Strand/BLE` + `Strand/Collect` into a temporary copy of the `StrandPhone` target for the iOS Simulator (reverted afterwards).
+**macOS-only code inventory (2026-11-27).** Found by searching `Apps/Strand/` for AppKit, notification, file-panel and window APIs, then compiling `Apps/Strand/BLE` + `Apps/Strand/Collect` into a temporary copy of the `StrandPhone` target for the iOS Simulator (reverted afterwards).
 
-*Collection path, reusable on the phone.* `Strand/BLE` and `Strand/Collect` compile for iOS except for three references:
+*Collection path, reusable on the phone.* `Apps/Strand/BLE` and `Apps/Strand/Collect` compile for iOS except for three references:
 
 | Blocker | Where | Fix when extracting |
 | --- | --- | --- |
-| `AlarmStrapLink`, `AlarmStrapCommand` | defined in `Strand/Alarm/AlarmController.swift` (imports AppKit), used by `BLEManager` | Move the two types into their own file under `Strand/BLE`, or leave the alarm link out of the phone build |
+| `AlarmStrapLink`, `AlarmStrapCommand` | defined in `Apps/Strand/Alarm/AlarmController.swift` (imports AppKit), used by `BLEManager` | Move the two types into their own file under `Apps/Strand/BLE`, or leave the alarm link out of the phone build |
 | `TodayDetail` | `StorePaths.fixtureDetail` (fixture launch option) | Move the fixture options next to the screens, or compile them only on macOS |
 
 Compiling is not the same as working: on iOS the collector still needs a phone lifecycle (foreground only at first; suspension, relaunch and CoreBluetooth state restoration are untested), and the liveness/reconnect timers assume a Mac that stays running. `PowerOffClassifier`'s Mac-sleep classification has no phone meaning.
@@ -122,7 +122,7 @@ Compiling is not the same as working: on iOS the collector still needs a phone l
 | `Alarm/AlarmController.swift` | `NSWorkspace` sleep/wake notifications, UserNotifications | Not in the first release |
 | `Data/DataBackup.swift`, `Screens/DataSourcesView.swift` | `NSOpenPanel`/`NSSavePanel`, file importer | None (backup and import stay on the Mac) |
 | `Device/BatteryMonitor.swift`, `Data/CheckInSettings.swift` | UserNotifications (exists on iOS) | Battery alerts optional later; check-ins stay on the Mac |
-| `Data/Repository.swift`, `IntelligenceEngine.swift`, `Profile.swift`, all of `Strand/Screens` | SwiftUI with Mac-only modifiers in places (hover, help, context menus, keyboard) | Stay on the Mac; scoring and history are the Mac's job |
+| `Data/Repository.swift`, `IntelligenceEngine.swift`, `Profile.swift`, all of `Apps/Strand/Screens` | SwiftUI with Mac-only modifiers in places (hover, help, context menus, keyboard) | Stay on the Mac; scoring and history are the Mac's job |
 
 The shared packages (WhoopProtocol, WhoopStore, StrandAnalytics, StrandImport, StrandDesign) already build for iOS (PR #92). The phone needs WhoopProtocol, WhoopStore and StrandDesign. It doesn't need StrandAnalytics or StrandImport.
 
@@ -144,7 +144,7 @@ Acceptance: tests for lost replies, duplicates, out-of-order and late batches, i
 
 Acceptance: collect with the Mac offline; reopen both apps; scores appear after sync; stale, partial and missing states are correct after relaunch.
 
-*2026-11-27, built (not hardware-tested):* the phone compiles the Mac's `Strand/BLE` + `Strand/Collect` and collects into its own store (= outbox) after the user taps Collect, forwards undecoded history into the outbox, and syncs after each download; the Mac has a companion-mode switch that stops all strap activity. Foreground only. Left: the hardware trial (companion mode on, strap re-paired to the iPhone, collect with the Mac offline, sync, compare), lock/relaunch behaviour, background collection as a separate gate.
+*2026-11-27, built (not hardware-tested):* the phone compiles the Mac's `Apps/Strand/BLE` + `Apps/Strand/Collect` and collects into its own store (= outbox) after the user taps Collect, forwards undecoded history into the outbox, and syncs after each download; the Mac has a companion-mode switch that stops all strap activity. Foreground only. Left: the hardware trial (companion mode on, strap re-paired to the iPhone, collect with the Mac offline, sync, compare), lock/relaunch behaviour, background collection as a separate gate.
 
 ### 4. Trusted local sync and handoff (#79)
 

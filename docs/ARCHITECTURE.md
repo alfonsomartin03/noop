@@ -1,6 +1,6 @@
 # NOOP architecture
 
-NOOP is a local-only macOS SwiftUI companion for WHOOP 4.0/5.0 straps: no cloud, no account, no mobile app. `project.yml` (XcodeGen) defines the `Strand` app target (product `NOOP.app`) and the hosted `StrandTests`; five local Swift packages hold everything that does not need the app. Source and tests are the reference; this page is a map.
+NOOP is a local companion for WHOOP 4.0/5.0 straps. The Mac archives incoming data and runs scoring. The iPhone collects from the strap in the foreground, syncs to the Mac, and shows its returned daily summaries. `project.yml` defines both app targets and hosted Mac tests.
 
 ## Data flow
 
@@ -15,6 +15,7 @@ WHOOP strap ↔ BLEManager / Commands
                 Repository → SwiftUI screens / menu bar
 
 WHOOP ZIP/folder → StrandImport → WhoopImporter → WhoopStore
+iPhone collector → StrandSync → Mac archive → daily summaries → iPhone display
 Settings → Data ↔ DataBackup ↔ user-selected database backup (restore = replacement + relaunch)
 AlarmController → AlarmPlanner / SmartWakeDecider → AlarmDeliveryTransaction → strap + Mac notification
 ```
@@ -23,27 +24,29 @@ AlarmController → AlarmPlanner / SmartWakeDecider → AlarmDeliveryTransaction
 
 ## Packages
 
+`Backend/` owns decoding, persistence, imports and scoring. Its packages can run without Xcode app targets. `Apps/` owns the app targets, their integration tests, shared UI and the sync transport. Dependencies point from Apps to Backend. The Mac app coordinates scoring through the backend package, and `DailySummary` in WhoopStore defines the records returned to the phone.
+
 | Package | Responsibility | Depends on |
 | --- | --- | --- |
 | `WhoopProtocol` | Frame verification/reassembly, 4.0/5.0 device families, packet/stream decoding, 5.0 messages, charging model, ops counters, bundled schema | — |
-| `WhoopStore` | Actor over GRDB: migrations (schema v22), source streams, sync receipts, phone outbox, returned score summaries, derived rows, provenance, training logs, alarm history, check-ins | WhoopProtocol, GRDB |
+| `WhoopStore` | Actor over GRDB: migrations (schema v25), source streams, sync receipts, phone outbox, returned score summaries, derived rows, provenance, training logs, alarm history, check-ins | WhoopProtocol, GRDB |
 | `StrandAnalytics` | HRV, sleep staging/sessions, recovery, load/strain, workouts, causal baselines/replay, incremental scoring, alarms, health models | WhoopProtocol, WhoopStore |
-| `StrandImport` | WHOOP CSV export (ZIP or folder) parsing | ZIPFoundation |
+| `StrandImport` | WHOOP CSV export (ZIP or folder) parsing | WhoopProtocol, WhoopStore, ZIPFoundation |
 | `StrandDesign` | Palette, typography, motion, cards, charts, charging illustration, zone spectrum | — |
-| `StrandSync` | Phone → Mac batch envelope (version, digest), Mac archive ingest and receipts, phone outbox sync pass (#77), encrypted local-network session with code-confirmed pairing and Keychain trust (#79; not wired into the apps yet) | WhoopProtocol, WhoopStore |
+| `StrandSync` | Phone → Mac batch envelope (version, digest), Mac archive ingest and receipts, phone outbox sync pass (#77), encrypted local-network session with code-confirmed pairing and Keychain trust (#79) | WhoopProtocol, WhoopStore |
 
-Manifests declare macOS 13 / iOS 17 and all build for iOS. App targets: macOS `Strand` and the iOS shell `StrandPhone` (no strap code yet).
+Manifests declare macOS 13 and iOS 17. The `StrandPhone` target shares the Mac’s Bluetooth and collection sources.
 
 ## App layers
 
 | Folder | Responsibility |
 | --- | --- |
-| `Strand/App` | Entry (`AppEntry` test-host gate), `AppModel`, shell (`RootView`, floating nav, live sheet) |
-| `Strand/BLE` | CoreBluetooth transport, allowed commands, routing, live state, reconnect |
-| `Strand/Collect` | Ordered ingestion, clocks, history ack gate, raw/research archives, ops-counter files, store paths |
-| `Strand/Data` | Read model (`Repository`), scoring coordination, WHOOP import mapping, backup, profile, check-in settings |
-| `Strand/Device`, `Strand/Alarm` | Battery presentation/alerts, alarm runtime |
-| `Strand/Screens`, `MenuBar`, `Onboarding` | Presentation only |
+| `Apps/Strand/App` | Entry (`AppEntry` test-host gate), `AppModel`, shell (`RootView`, floating nav, live sheet) |
+| `Apps/Strand/BLE` | CoreBluetooth transport, allowed commands, routing, live state, reconnect |
+| `Apps/Strand/Collect` | Ordered ingestion, clocks, history ack gate, raw/research archives, ops-counter files, store paths |
+| `Apps/Strand/Data` | Read model (`Repository`), scoring coordination, WHOOP import mapping, backup, profile, check-in settings |
+| `Apps/Strand/Device`, `Apps/Strand/Alarm` | Battery presentation/alerts, alarm runtime |
+| `Apps/Strand/Screens`, `MenuBar`, `Onboarding` | Presentation only |
 
 ## Screens
 

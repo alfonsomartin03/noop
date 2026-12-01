@@ -1,29 +1,31 @@
 # Contributing to NOOP
 
-NOOP is a local macOS SwiftUI app for WHOOP data. Work from the current source and [architecture](ARCHITECTURE.md), not old feature proposals. The product name is NOOP; the target and scheme remain `Strand`.
+NOOP is a local WHOOP companion for Mac and iPhone. The Mac owns the archive and scoring, and the phone collects, syncs and displays the returned summaries. See the [architecture](ARCHITECTURE.md).
 
 ## Before changing code
 
 1. Read [README](../README.md), [architecture](ARCHITECTURE.md), and the relevant package sources/tests.
 2. Check `git status` and preserve unrelated local work. Distinguish committed behavior from in-progress files before documenting a feature as released.
-3. Keep changes focused on the existing app. There is no mobile app target, cloud integration, coaching/automation screen, or Apple Health import to maintain.
+3. Use `area:backend` for data and algorithm work and `area:app-device` for UI, device collection and sync. Apply both labels when a change crosses the package boundary, such as a new field in the shared daily summary.
 4. Keep the project and upstream credits in [ATTRIBUTION.md](../ATTRIBUTION.md).
 
 ## Where changes belong
 
 | Concern | Location |
 | --- | --- |
-| BLE transport, connection lifecycle, command dispatch | `Strand/BLE/` |
-| Historical collection, clocks, raw archives | `Strand/Collect/` |
-| Protocol parsing and fixtures | `Packages/WhoopProtocol/` |
-| Schema, queries, persistence, cache invalidation | `Packages/WhoopStore/` |
-| Scoring and signal analysis | `Packages/StrandAnalytics/` |
-| File parsing | `Packages/StrandImport/` |
-| Shared visual tokens/components | `Packages/StrandDesign/` |
-| App orchestration and UI read model | `Strand/App/`, `Strand/Data/` |
-| Screens/navigation/menu bar | `Strand/Screens/`, `Strand/App/RootView.swift`, `Strand/MenuBar/` |
+| BLE transport, connection lifecycle, command dispatch | `Apps/Strand/BLE/` |
+| Historical collection, clocks, raw archives | `Apps/Strand/Collect/` |
+| Protocol parsing and fixtures | `Backend/WhoopProtocol/` |
+| Schema, queries, persistence, cache invalidation | `Backend/WhoopStore/` |
+| Scoring and signal analysis | `Backend/StrandAnalytics/` |
+| File parsing | `Backend/StrandImport/` |
+| Local network protocol, pairing, outbox transfer | `Apps/StrandSync/` |
+| iPhone collection and summary UI | `Apps/StrandPhone/` |
+| Shared visual tokens/components | `Apps/StrandDesign/` |
+| App orchestration and UI read model | `Apps/Strand/App/`, `Apps/Strand/Data/` |
+| Screens/navigation/menu bar | `Apps/Strand/Screens/`, `Apps/Strand/App/RootView.swift`, `Apps/Strand/MenuBar/` |
 
-Shared packages retain their declared platforms, but platform declarations do not prove an iOS app exists or is tested. Test fixtures belong in package test resources; private exports and databases do not belong in Git.
+Backend packages build and test independently of the Xcode app targets. Build the iPhone target when changing code used by its collector or summary display. Test fixtures belong in package test resources; private exports and databases do not belong in Git.
 
 ## Build and verification
 
