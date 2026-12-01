@@ -18,29 +18,29 @@ settings:
     CODE_SIGN_STYLE: Automatic
 packages:
   WhoopProtocol:
-    path: Packages/WhoopProtocol
+    path: Backend/WhoopProtocol
   WhoopStore:
-    path: Packages/WhoopStore
+    path: Backend/WhoopStore
   StrandAnalytics:
-    path: Packages/StrandAnalytics
+    path: Backend/StrandAnalytics
   StrandImport:
-    path: Packages/StrandImport
+    path: Backend/StrandImport
   StrandDesign:
-    path: Packages/StrandDesign
+    path: Apps/StrandDesign
   StrandSync:
-    path: Packages/StrandSync
+    path: Apps/StrandSync
 targets:
   Strand:
     type: application
     platform: macOS
     deploymentTarget: "13.0"
     sources:
-      - path: Strand
+      - path: Apps/Strand
         excludes:
           - "Resources/Info.plist"
           - "Resources/Strand.entitlements"
     info:
-      path: Strand/Resources/Info.plist
+      path: Apps/Strand/Resources/Info.plist
       properties:
         CFBundleName: NOOP
         CFBundleDisplayName: NOOP
@@ -50,7 +50,7 @@ targets:
         LSApplicationCategoryType: public.app-category.healthcare-fitness
         NSBluetoothAlwaysUsageDescription: "NOOP connects directly to your WHOOP strap over Bluetooth to read heart rate, R-R intervals, battery, and sensor data locally on your Mac. Nothing leaves your device."
     entitlements:
-      path: Strand/Resources/Strand.entitlements
+      path: Apps/Strand/Resources/Strand.entitlements
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.device.bluetooth: true
@@ -73,19 +73,19 @@ targets:
       - package: StrandDesign
       - package: StrandSync
   StrandPhone:
-    # iPhone collector shell (#76). Collects nothing yet; see docs/sprints/PHONE_MAC_ARCHIVE.md.
+    # iPhone collector and summary viewer; see docs/sprints/PHONE_MAC_ARCHIVE.md.
     type: application
     platform: iOS
     deploymentTarget: "17.0"
     sources:
-      - path: StrandPhone
+      - path: Apps/StrandPhone
         excludes:
           - "Info.plist"
       # Shared with the Mac (#78): the same strap link, decoding and persist-before-ack collection.
-      - path: Strand/BLE
-      - path: Strand/Collect
+      - path: Apps/Strand/BLE
+      - path: Apps/Strand/Collect
     info:
-      path: StrandPhone/Info.plist
+      path: Apps/StrandPhone/Info.plist
       properties:
         CFBundleName: NOOP
         CFBundleDisplayName: NOOP
@@ -113,7 +113,7 @@ targets:
     platform: macOS
     deploymentTarget: "13.0"
     sources:
-      - StrandTests
+      - Apps/StrandTests
     dependencies:
       - target: Strand
       - package: WhoopProtocol

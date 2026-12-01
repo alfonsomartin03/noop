@@ -169,7 +169,7 @@ signed, device-bound membership token. A November 19 comment reports HR/R–R st
 enablement, token state and indefinite operation are not established. Firmware version alone does not diagnose a
 lock, and our working 50.43.1.0 unit has not been shown to be affected.
 
-Locally, `Strand/BLE/Commands.swift` already implements command 14 for standard HR broadcast, with a recorded
+Locally, `Apps/Strand/BLE/Commands.swift` already implements command 14 for standard HR broadcast, with a recorded
 2026-10-21 hardware check; listening is opt-in (`listenToHRBroadcast`). A continuous nearby collector is a
 potential fallback for live HR/R–R, **not implemented or tested here as a locked-device fallback**. It cannot
 recover disconnected history or substitute for temperature, motion and other proprietary records. Existing

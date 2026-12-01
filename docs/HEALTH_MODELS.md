@@ -1,6 +1,6 @@
 # Health page models (issue #14)
 
-What the Health page computes, from which inputs, and why some estimates stay off. Code: `Packages/StrandAnalytics/Sources/StrandAnalytics/HealthMonitor.swift` (analytics), `Strand/Screens/HealthPageView.swift` (presentation). Unit tests (`HealthMonitorTests`) check logic only. They are **not** clinical validation.
+What the Health page computes, from which inputs, and why some estimates stay off. Code: `Backend/StrandAnalytics/Sources/StrandAnalytics/HealthMonitor.swift` (analytics), `Apps/Strand/Screens/HealthPageView.swift` (presentation). Unit tests (`HealthMonitorTests`) check logic only. They are **not** clinical validation.
 
 ## Inputs NOOP actually has
 

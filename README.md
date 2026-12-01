@@ -18,7 +18,7 @@ Primary navigation is a floating pill with Overview, Trends, Health, Alarms and 
 
 For a plain-language overview of completed work, hardware evidence, and open research, see [project progress](docs/PROJECT_PROGRESS.md).
 
-This repository builds a **macOS app only**. There is no Apple Health import, mobile app, cloud service or coaching. Package platform declarations are not shipped mobile apps.
+The v1.0 release is Mac-only. The development branch also builds an iPhone companion that collects from the strap in the foreground, transfers data to a paired Mac over the local network, and shows daily summaries scored on the Mac.
 
 ## Build and run
 
@@ -43,18 +43,12 @@ NOOP estimates and imported WHOOP scores have separate provenance. Imported scor
 
 ## Repository
 
-| Path | Purpose |
-| --- | --- |
-| `Strand/` | macOS SwiftUI app, BLE transport, collection, read model, and screens |
-| `Packages/WhoopProtocol/` | Framing, packet decoding, and protocol resources |
-| `Packages/WhoopStore/` | SQLite/GRDB storage, migrations, and caches |
-| `Packages/StrandAnalytics/` | Scoring, sleep/activity analysis, and incremental recomputation |
-| `Packages/StrandImport/` | WHOOP export parser |
-| `Packages/StrandDesign/` | Shared SwiftUI styling, components, and charts |
-| `StrandTests/` | Hosted macOS app tests |
-| `Tools/` | Protocol probes/decoders, performance probe, and scoring replay/research tools |
-| `project.yml` | XcodeGen project definition; the generated Xcode project is ignored |
-| `docs/` | Current guides, measurement research, protocol evidence; `docs/archive/` holds dated historical reports |
+| Workstream | Code | GitHub |
+| --- | --- | --- |
+| Backend algorithms and data | [Backend](Backend) contains decoding, storage, import parsing and scoring | [Backend issues](https://github.com/alfonsomartin03/noop/issues?q=is%3Aissue+is%3Aopen+label%3Aarea%3Abackend) |
+| Apps and device communication | [Apps](Apps) contains macOS, iPhone, shared UI, Bluetooth collection and local sync | [App and device issues](https://github.com/alfonsomartin03/noop/issues?q=is%3Aissue+is%3Aopen+label%3Aarea%3Aapp-device) |
+
+Both workstreams use the same repository. Shared models and storage live in Backend, and Apps depends on those packages. The Mac schedules scoring and produces the summaries the iPhone displays. `Tools/` contains diagnostics and replay tools, and `project.yml` defines both Xcode app targets.
 
 Start with [contributing](docs/CONTRIBUTING.md), [architecture](docs/ARCHITECTURE.md), and the [documentation index](docs/README.md).
 

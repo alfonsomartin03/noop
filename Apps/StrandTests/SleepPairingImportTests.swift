@@ -7,7 +7,7 @@ import WhoopStore
 /// 06:30 — 7 h 15 min after onset. Through the real importer → store → `SleepPairing.load` path it must pair.
 @MainActor
 final class SleepPairingImportTests: XCTestCase {
-    // Same rows as Packages/StrandImport/Tests/StrandImportTests/Resources (main sleep + a nap on that cycle).
+    // Same rows as Backend/StrandImport/Tests/StrandImportTests/Resources (main sleep + a nap on that cycle).
     private let cycles = """
     Cycle start time,Cycle end time,Cycle timezone,Recovery score %,Resting heart rate (bpm),Heart rate variability (ms),Skin temp (celsius),Blood oxygen %,Day Strain,Energy burned (cal),Max HR (bpm),Average HR (bpm),Sleep onset,Wake onset,Sleep performance %,Respiratory rate (rpm),Asleep duration (min),In bed duration (min),Light sleep duration (min),Deep (SWS) duration (min),REM duration (min),Awake duration (min),Sleep efficiency %,Sleep consistency %,Sleep need (min),Sleep debt (min)
     2024-01-02 06:30:00,2024-01-03 06:29:00,UTC+01:00,72,52,68.4,33.1,96.0,12.5,2450,165,68,2024-01-01 23:15:00,2024-01-02 06:30:00,85,14.2,420,455,210,95,115,35,92.3,88.0,480,60

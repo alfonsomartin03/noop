@@ -10,7 +10,7 @@ NOOP processes strap data and imported files locally. The app has no account, cl
 
 ## Local storage
 
-`Strand/Collect/StorePaths.swift` resolves `OpenWhoop/whoop.sqlite` beneath Application Support. Sandboxed builds resolve that location inside the app container. SQLite may use WAL/SHM sidecars. Preferences/profile settings also use UserDefaults, and raw historical archives have their own collection code; the database is not the only local artifact.
+`Apps/Strand/Collect/StorePaths.swift` resolves `OpenWhoop/whoop.sqlite` beneath Application Support. Sandboxed builds resolve that location inside the app container. SQLite may use WAL/SHM sidecars. Preferences/profile settings also use UserDefaults, and raw historical archives have their own collection code; the database is not the only local artifact.
 
 The database is not application-encrypted. Backups, captures, and exports may contain sensitive biometric data and identifiers. Keep them out of commits and shared diagnostic reports unless sanitized. Database restore replaces the local database and requires relaunch; it is not a merge or a complete backup of all app preferences.
 

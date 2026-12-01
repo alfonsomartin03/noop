@@ -6,8 +6,8 @@ let package = Package(
     platforms: [.iOS(.v17), .macOS(.v13)],
     products: [.library(name: "StrandSync", targets: ["StrandSync"])],
     dependencies: [
-        .package(path: "../WhoopProtocol"),
-        .package(path: "../WhoopStore"),
+        .package(path: "../../Backend/WhoopProtocol"),
+        .package(path: "../../Backend/WhoopStore"),
     ],
     targets: [
         .target(name: "StrandSync", dependencies: ["WhoopProtocol", "WhoopStore"]),

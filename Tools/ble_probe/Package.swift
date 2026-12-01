@@ -7,7 +7,7 @@ let package = Package(
     name: "ble_probe",
     platforms: [.macOS(.v13)],
     dependencies: [
-        .package(path: "../../Packages/WhoopProtocol"),
+        .package(path: "../../Backend/WhoopProtocol"),
     ],
     targets: [
         .executableTarget(name: "ble_probe", dependencies: [

@@ -1,6 +1,6 @@
 # Build and test NOOP
 
-The only app target is macOS 13+. The Xcode scheme/target is `Strand`; the built product is `NOOP.app`. Package manifests use Swift tools 5.9. Use Xcode with a compatible Swift compiler and install XcodeGen before generating the project.
+The Xcode schemes are `Strand` for macOS 13+ and `StrandPhone` for iOS 17+. The built product is `NOOP.app`. Package manifests use Swift tools 5.9. Use Xcode with a compatible Swift compiler and install XcodeGen before generating the project.
 
 ## Local development
 
@@ -20,11 +20,12 @@ The initial dependency resolution requires access to GRDB.swift and ZIPFoundatio
 ## Verification commands
 
 ```sh
-swift test --package-path Packages/WhoopProtocol
-swift test --package-path Packages/WhoopStore
-swift test --package-path Packages/StrandAnalytics
-swift test --package-path Packages/StrandImport
-swift test --package-path Packages/StrandDesign
+swift test --package-path Backend/WhoopProtocol
+swift test --package-path Backend/WhoopStore
+swift test --package-path Backend/StrandAnalytics
+swift test --package-path Backend/StrandImport
+swift test --package-path Apps/StrandDesign
+swift test --package-path Apps/StrandSync
 python3 -m unittest discover -s Tools/whoop_re -p 'test_*.py'
 ```
 
@@ -48,10 +49,10 @@ The generated test action sets `NOOP_TEST_HOST=1`; `AppEntry` uses a bare proces
 `StrandDesign` snapshot tests render PNGs for visual review when `STRAND_SNAPSHOT_DIR` is set (otherwise they skip):
 
 ```sh
-STRAND_SNAPSHOT_DIR=/tmp/noop-snapshots swift test --package-path Packages/StrandDesign
+STRAND_SNAPSHOT_DIR=/tmp/noop-snapshots swift test --package-path Apps/StrandDesign
 ```
 
-## iPhone collector shell (#76)
+## iPhone companion
 
 `StrandPhone` is an iOS 17 app target (bundle `com.noopapp.noop.phone`). It pairs with the Mac (Mac: Settings ▸ iPhone sync ▸ Receive from iPhone, then Pair iPhone; phone: enter the Mac's address and tap Pair with Mac, then confirm the same code on both), sends its outbox and shows the scores the Mac returns. It collects from the strap only after you tap Collect (turn on companion mode on the Mac first and pair the strap with the iPhone), in the foreground.
 
