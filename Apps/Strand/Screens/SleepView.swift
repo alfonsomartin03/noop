@@ -6,27 +6,11 @@ import WhoopStore
 
 // MARK: - SleepView
 //
-// Whoop-sleep clarity on the locked Noop component system. Scannable in two seconds:
-//   1. HERO ChartCard "Last night" — the stage breakdown (Hypnogram only from genuine timestamped
-//      stage segments; imported stage totals get a proportional stacked bar, never a synthetic order),
-//      trailing = total asleep, footer = REM/Deep/Light/Awake each "Xh Ym · NN%".
-//   2. A uniform grid of fixed StatTiles, each with a sparkline and a "vs typical"
-//      caption: Performance, Efficiency, Consistency, Hours vs Needed, Restorative,
-//      and Respiratory.
-//   3. "Stages vs typical" NoopCard — Deep/REM/Light as horizontal bars, last-night
-//      minutes with a marker at the personal typical (mean) so highs/lows pop.
-//   4. A 30-day asleep-hours ChartCard trend.
-//
-// Every surface is a NoopCard / StatTile / ChartCard — no hand-sized cards, one grid,
-// equal margins. Data wiring is preserved from the previous screen (stagesJSON =
-// minutes for light/deep/rem/awake; typical = mean of repo.days).
+// One night at a glance: its stages, the sleep target and debt, four tiles, the sessions to correct. History lives in
+// Trends. A hypnogram comes only from timestamped stage segments; imported totals get a proportional bar.
 
-// Sleep screen: stage-breakdown hero, metric tiles with sparklines, stages vs your typical, and a 30-day trend.
 struct SleepView: View {
     @EnvironmentObject var repo: Repository
-
-    // The standard tile grid: ONE adaptive column set, used for every tile group.
-    private let tileColumns = [GridItem(.adaptive(minimum: 168), spacing: NoopMetrics.gap)]
 
     /// Memoized snapshot of every expensive derivation (latest Night with its intervals
     /// resolved once, the six metric series, the trend points, the typical means). Rebuilt
@@ -45,21 +29,19 @@ struct SleepView: View {
         // synchronously, so the very first frame already shows content (no empty-state flash).
         let key = dataKey
         let resolved: SleepModel? = (key == modelKey) ? model : buildModel()
-        ScreenScaffold(title: "Sleep", subtitle: "Last night, read in two seconds.") {
+        ScreenScaffold(title: "Sleep") {
             Group {
                 if let resolved {
-                    VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
+                    VStack(alignment: .leading, spacing: NoopMetrics.gap) {
                         hero(resolved)
+                        SleepPlanRow()
+                        metricGrid(resolved)
                         SleepSessionsCard()
                         NextAlarmLink()
-                        SleepNeedCard()
-                        metricGrid(resolved)
-                        stagesVsTypical(resolved)
-                        durationTrend(resolved)
                     }
                 } else {
-                    VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
-                        SleepNeedCard()
+                    VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                        SleepPlanRow()
                         emptyState
                     }
                 }
@@ -90,10 +72,8 @@ struct SleepView: View {
         // (Night.intervals is a computed property and was previously evaluated twice here).
         let intervals = model.intervals
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-            SectionHeader("Last night", overline: "Sleep",
-                          trailing: "\(night.dateLabel) · \(night.onsetText)–\(night.wakeText)")
             ChartCard(
-                title: "Stage breakdown",
+                title: "\(night.dateLabel) · \(night.onsetText)–\(night.wakeText)",
                 subtitle: "\(durationText(night.timeInBed)) in bed · \(efficiencyText(night)) efficiency",
                 trailing: durationText(s.asleep),
                 height: NoopMetrics.chartHeight,
@@ -106,8 +86,7 @@ struct SleepView: View {
                     } else {
                         VStack(alignment: .leading, spacing: 6) {
                             stageBar(s)
-                            Text("Stage totals only — the order of stages through the night isn't known for this night.")
-                                .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
+                            Text("Stage totals only").font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
                         }
                     }
                 },
@@ -177,176 +156,40 @@ struct SleepView: View {
         // Per-tile latest value + history series (for the sparkline) + typical mean.
         // All six series are computed ONCE in the model build (each is a full pass over
         // repo.days/repo.sleeps) — here we only read the memoized results.
-        let perf  = model.performance
         let eff   = model.efficiency
         let cons  = model.consistency
-        let need  = model.hoursVsNeeded
         let rest  = model.restorative
         let resp  = model.respiratory
 
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-            SectionHeader("Night detail", overline: "Metrics", trailing: "vs typical")
-            LazyVGrid(columns: tileColumns, alignment: .leading, spacing: NoopMetrics.gap) {
-
-                StatTile(
-                    label: "Sleep Performance",
-                    value: pctValue(perf.latest),
-                    caption: vsTypical(perf.latest, perf.typical, suffix: "%"),
-                    accent: perf.latest.map { StrandPalette.scoreInk(StrandPalette.recoveryColor($0)) } ?? StrandPalette.textPrimary,
-                    sparkline: spark(perf.series),
-                    sparkColor: StrandPalette.accent)
+            EqualRowLayout(minWidth: 168, fallbackColumns: 2, spacing: NoopMetrics.gap) {
 
                 StatTile(
                     label: "Efficiency",
                     value: pctValue(eff.latest),
                     caption: vsTypical(eff.latest, eff.typical, suffix: "%"),
-                    accent: StrandPalette.statusPositive,
-                    sparkline: spark(eff.series),
-                    sparkColor: StrandPalette.statusPositive)
+                    accent: StrandPalette.statusPositive)
 
                 StatTile(
                     label: "Consistency",
                     value: pctValue(cons.latest),
                     caption: vsTypical(cons.latest, cons.typical, suffix: "%"),
-                    accent: cons.latest.map { StrandPalette.scoreInk(StrandPalette.recoveryColor($0)) } ?? StrandPalette.textPrimary,
-                    sparkline: spark(cons.series),
-                    sparkColor: StrandPalette.metricCyan)
-
-                StatTile(
-                    label: "Hours vs Historical Need",
-                    value: pctValue(need.latest),
-                    caption: vsTypical(need.latest, need.typical, suffix: "%"),
-                    accent: need.latest.map { StrandPalette.scoreInk(StrandPalette.recoveryColor(min(100, $0))) } ?? StrandPalette.textPrimary,
-                    sparkline: spark(need.series),
-                    sparkColor: StrandPalette.accent)
+                    accent: cons.latest.map { StrandPalette.scoreInk(StrandPalette.recoveryColor($0)) } ?? StrandPalette.textPrimary)
 
                 StatTile(
                     label: "Restorative",
                     value: pctValue(rest.latest),
                     caption: vsTypical(rest.latest, rest.typical, suffix: "%"),
-                    accent: StrandPalette.sleepREM,
-                    sparkline: spark(rest.series),
-                    sparkColor: StrandPalette.sleepREM)
+                    accent: StrandPalette.sleepREM)
 
                 StatTile(
                     label: "Respiratory",
                     value: rrValue(resp.latest),
                     caption: vsTypical(resp.latest, resp.typical, suffix: " rpm", decimals: 1),
-                    accent: StrandPalette.metricPurple,
-                    sparkline: spark(resp.series),
-                    sparkColor: StrandPalette.metricPurple)
+                    accent: StrandPalette.metricPurple)
 
 
             }
-        }
-    }
-
-    // MARK: - 3. Stages vs typical
-
-    @ViewBuilder
-    private func stagesVsTypical(_ model: SleepModel) -> some View {
-        let s = model.night.stages
-        // Per-stage typical means are computed ONCE in the model build (each a full pass
-        // over repo.days) and read here.
-        VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-            SectionHeader("Stages vs typical", overline: "Last night",
-                          trailing: "marker = your mean")
-            NoopCard {
-                VStack(alignment: .leading, spacing: 14) {
-                    stageRow("Deep",  last: s.deep,  typical: model.typicalDeepMin,  color: StrandPalette.sleepDeep)
-                    Divider().overlay(StrandPalette.hairline)
-                    stageRow("REM",   last: s.rem,   typical: model.typicalRemMin,   color: StrandPalette.sleepREM)
-                    Divider().overlay(StrandPalette.hairline)
-                    stageRow("Light", last: s.light, typical: model.typicalLightMin, color: StrandPalette.sleepLight)
-                }
-            }
-        }
-    }
-
-    /// One stage bar: last-night minutes filled, with a vertical marker at the typical mean.
-    @ViewBuilder
-    private func stageRow(_ label: String, last: Double, typical: Double?, color: Color) -> some View {
-        // Scale both values against a shared per-row max so the marker is meaningful.
-        let scaleMax = max(last, typical ?? 0) * 1.18
-        let max = scaleMax > 0 ? scaleMax : 1
-        let deltaText: String = {
-            guard let typical, typical > 0 else { return "" }
-            let diff = last - typical
-            let sign = diff >= 0 ? "+" : "−"
-            return "\(sign)\(durationText(abs(diff))) vs typ"
-        }()
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(label).strandOverline()
-                Spacer()
-                Text(durationText(last)).font(StrandFont.captionNumber).foregroundStyle(StrandPalette.textPrimary)
-                if !deltaText.isEmpty {
-                    Text(deltaText)
-                        .font(StrandFont.footnote)
-                        .foregroundStyle(last >= (typical ?? last) ? StrandPalette.statusPositiveInk : StrandPalette.statusWarningInk)
-                }
-            }
-            GeometryReader { geo in
-                let w = geo.size.width
-                ZStack(alignment: .leading) {
-                    // track
-                    Capsule(style: .continuous)
-                        .fill(StrandPalette.surfaceInset)
-                    // last-night fill
-                    Capsule(style: .continuous)
-                        .fill(color)
-                        .frame(width: w * CGFloat(min(1, last / max)))
-                    // typical marker
-                    if let typical, typical > 0 {
-                        Rectangle()
-                            .fill(StrandPalette.textPrimary)
-                            .frame(width: 2, height: 16)
-                            .position(x: w * CGFloat(min(1, typical / max)), y: 5)
-                    }
-                }
-            }
-            .frame(height: 10)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(label): \(durationText(last)) last night\(typical.map { ", typical \(durationText($0))" } ?? "")")
-        }
-    }
-
-    // MARK: - 4. 30-day asleep-hours trend
-
-    @ViewBuilder
-    private func durationTrend(_ model: SleepModel) -> some View {
-        // Trailing-30 trend points and the typical total are precomputed in the model build
-        // (full passes over repo.days) — read here, not recomputed per render.
-        let pts = model.trendPoints
-        let avg = model.typicalTotalMin.map { $0 / 60.0 }
-        VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-            SectionHeader("Asleep duration", overline: "Trend", trailing: "Last 30 days")
-            ChartCard(
-                title: "Hours asleep",
-                subtitle: "Per night, trailing 30 days",
-                trailing: avg.map { String(format: "%.1f h avg", $0) },
-                height: NoopMetrics.chartHeight,
-                chart: {
-                    if pts.count >= 2 {
-                        TrendChart(points: pts,
-                                   gradient: StrandPalette.recoveryGradient,
-                                   valueRange: trendRange(pts),
-                                   showsArea: true,
-                                   height: NoopMetrics.chartHeight,
-                                   valueFormat: { String(format: "%.1f h", $0) })
-                    } else {
-                        sparsePlaceholder
-                    }
-                },
-                footer: {
-                    ChartFooter([
-                        ("Avg",    avg.map { String(format: "%.1f h", $0) } ?? "—"),
-                        ("Min",    pts.map(\.value).min().map { String(format: "%.1f h", $0) } ?? "—"),
-                        ("Max",    pts.map(\.value).max().map { String(format: "%.1f h", $0) } ?? "—"),
-                        ("Nights", "\(pts.count)"),
-                    ])
-                }
-            )
         }
     }
 
@@ -376,17 +219,10 @@ struct SleepView: View {
         return SleepModel(
             night: night,
             intervals: night.intervals,
-            performance: performanceSeries,
             efficiency: efficiencySeries,
             consistency: consistencySeries,
-            hoursVsNeeded: hoursVsNeededSeries,
             restorative: restorativeSeries,
-            respiratory: respiratorySeries,
-            typicalTotalMin: typicalTotalMin,
-            typicalDeepMin: typicalStageMin(\.deepMin),
-            typicalRemMin: typicalStageMin(\.remMin),
-            typicalLightMin: typicalStageMin(\.lightMin),
-            trendPoints: durationTrendPoints)
+            respiratory: respiratorySeries)
     }
 
     // MARK: - Derived model
@@ -399,17 +235,6 @@ struct SleepView: View {
         return Night(session: s, stages: stages)
     }
 
-    /// Mean total sleep duration (minutes) across nights with data — the "typical".
-    private var typicalTotalMin: Double? {
-        mean(repo.days.compactMap { $0.totalSleepMin }.filter { $0 > 0 })
-    }
-
-    /// Mean of a per-stage minutes column across days with data.
-    // 'Typical' = the average of recent nights, shown next to last night for context.
-    private func typicalStageMin(_ key: KeyPath<DailyMetric, Double?>) -> Double? {
-        mean(repo.days.compactMap { $0[keyPath: key] }.filter { $0 > 0 })
-    }
-
     // MARK: - Per-tile series (latest, typical mean, sparkline history)
 
     private typealias Metric = (latest: Double?, typical: Double?, series: [Double])
@@ -418,17 +243,6 @@ struct SleepView: View {
     private func metric(_ transform: (DailyMetric) -> Double?) -> Metric {
         let series = repo.days.compactMap(transform).filter { $0.isFinite }
         return (series.last, mean(series), series)
-    }
-
-    /// Sleep performance % = asleep / sleep-need, where need = 7.75h baseline + debt-style
-    /// nudge. We don't have a stored need, so approximate against the personal asleep mean
-    /// (capped 0–100): how much of a *typical* night you achieved.
-    private var performanceSeries: Metric {
-        let need = sleepNeedMin
-        return metric { d in
-            guard let asleep = d.totalSleepMin, asleep > 0, need > 0 else { return nil }
-            return min(100, asleep / need * 100)
-        }
     }
 
     private var efficiencySeries: Metric {
@@ -464,15 +278,6 @@ struct SleepView: View {
         return (scores.last, mean(scores), scores)
     }
 
-    /// Hours vs needed % = asleep / need (can exceed 100 on a long night).
-    private var hoursVsNeededSeries: Metric {
-        let need = sleepNeedMin
-        return metric { d in
-            guard let asleep = d.totalSleepMin, asleep > 0, need > 0 else { return nil }
-            return asleep / need * 100
-        }
-    }
-
     /// Restorative % = (deep + REM) / asleep — the share of the night that does the work.
     private var restorativeSeries: Metric {
         metric { d in
@@ -486,37 +291,6 @@ struct SleepView: View {
         metric { $0.respRateBpm }
     }
 
-    /// The personal sleep need (minutes): mean asleep, but never below a 7.5h floor so
-    /// debt/performance read sensibly even for a chronically short sleeper.
-    private var sleepNeedMin: Double {
-        Swift.max(450, typicalTotalMin ?? 450)   // 450 min = 7.5h
-    }
-
-    // MARK: - Trend points
-
-    /// Trailing 30 days of total sleep, plotted in HOURS. Falls back to all nights with
-    /// data if the trailing window is too sparse.
-    private var durationTrendPoints: [TrendPoint] {
-        let fmt = SleepView.dayParser
-        func build(_ slice: ArraySlice<DailyMetric>) -> [TrendPoint] {
-            slice.compactMap { d -> TrendPoint? in
-                guard let mins = d.totalSleepMin, mins > 0,
-                      let date = fmt.date(from: d.day) else { return nil }
-                return TrendPoint(date: date, value: mins / 60.0)
-            }
-        }
-        let recent = build(repo.days.suffix(30))
-        if recent.count >= 2 { return recent }
-        return build(repo.days[...])
-    }
-
-    private func trendRange(_ pts: [TrendPoint]) -> ClosedRange<Double> {
-        let vals = pts.map(\.value)
-        let lo = Swift.max(0, (vals.min() ?? 0) - 1)
-        let hi = (vals.max() ?? 9) + 1
-        return lo...Swift.max(hi, lo + 1)
-    }
-
     // MARK: - Empty / sparse states
 
     @ViewBuilder
@@ -526,14 +300,6 @@ struct SleepView: View {
         } else {
             ComingSoon(what: "Loading your sleep history…")
         }
-    }
-
-    private var sparsePlaceholder: some View {
-        Text("Not enough nights yet.")
-            .font(StrandFont.subhead)
-            .foregroundStyle(StrandPalette.textTertiary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            .background(StrandPalette.surfaceInset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     // MARK: - Formatting helpers
@@ -583,12 +349,6 @@ struct SleepView: View {
         return "\(m / 60)h \(m % 60)m"
     }
 
-    /// A sparkline needs at least two points; otherwise return nil so the tile stays clean.
-    private func spark(_ series: [Double]) -> [Double]? {
-        let tail = Array(series.suffix(30))
-        return tail.count > 1 ? tail : nil
-    }
-
     private func mean(_ vals: [Double]) -> Double? {
         guard !vals.isEmpty else { return nil }
         return vals.reduce(0, +) / Double(vals.count)
@@ -624,14 +384,6 @@ struct SleepView: View {
         return s.total > 0 ? s : nil
     }
 
-    /// yyyy-MM-dd → Date (en_US_POSIX, UTC), per task spec.
-    private static let dayParser: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
 }
 
 // MARK: - Local value types
@@ -663,19 +415,11 @@ private struct SleepModel {
     /// Genuine (timestamped) stage intervals for the hypnogram, or empty — computed once per data change.
     let intervals: [SleepInterval]
 
-    let performance: Metric
     let efficiency: Metric
     let consistency: Metric
-    let hoursVsNeeded: Metric
     let restorative: Metric
     let respiratory: Metric
 
-    let typicalTotalMin: Double?
-    let typicalDeepMin: Double?
-    let typicalRemMin: Double?
-    let typicalLightMin: Double?
-
-    let trendPoints: [TrendPoint]
 }
 
 private struct Stages {

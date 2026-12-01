@@ -8,16 +8,24 @@ import StrandAnalytics
 /// each zone) plus a short workout list. No samples or curves leave the Mac (owner display rule, 2026-11-27).
 @MainActor
 enum SummaryDetailBuilder {
-    static func sleepNeedValues(day: String, nights: [String: Double], age: Int?) -> [String: Double] {
-        guard let estimate = SleepNeed.estimate(endingOn: day, asleepByDay: nights, age: age) else { return [:] }
+    static func sleepNeedValues(day: String, nights: [String: Double], age: Int?, exertion: SleepNeed.Exertion = .init()) -> [String: Double] {
+        guard let estimate = SleepNeed.estimate(endingOn: day, asleepByDay: nights, age: age,
+                                                historicalExertion: exertion.historicalMinutes,
+                                                upcomingExertion: exertion.upcomingMinutes(day)) else { return [:] }
         var values = [
             "sleepNeedModel": Double(SleepNeed.modelVersion),
             "sleepTargetMin": estimate.upcomingMin,
             "sleepBaselineMin": estimate.baseMin,
             "sleepCatchUpMin": estimate.catchUpMin,
+            "sleepExertionMin": estimate.exertionMin,
             "sleepDebtCoveredNights": Double(estimate.coveredNights)
         ]
         values["sleepDebtMin"] = estimate.debtMin
+        values["sleepDebtAfterTargetMin"] = estimate.debtAfterTargetMin
+        if let effort = exertion.upcoming[day] {
+            values["sleepExertionStrain"] = effort.strain
+            values["sleepExertionCoverage"] = effort.coverage
+        }
         return values
     }
 
@@ -54,7 +62,7 @@ enum SummaryDetailBuilder {
             v["sleepNeedMin"] = need.needMin.rounded()
             v["sleepPerformance"] = min(100, (need.asleepMin / need.needMin * 100)).rounded()
         }
-        v.merge(sleepNeedValues(day: key, nights: repo.sleepNeedNights, age: profile.sleepNeedAge)) { lhs, _ in lhs }
+        v.merge(sleepNeedValues(day: key, nights: repo.sleepNeedNights, age: profile.sleepNeedAge, exertion: repo.sleepExertion)) { lhs, _ in lhs }
 
         // Workouts that started on this day.
         let workouts = await repo.workoutRows(days: max(60, age))

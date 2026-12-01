@@ -136,6 +136,11 @@ public enum StrandPalette {
     public static let sleepDeep  = Color(hex: "#9A4DFF")
     public static let sleepREM   = Color(hex: "#00F5E0")
 
+    // MARK: Sleep target parts. Order (base, exertion, catch-up) and steps checked for CVD separation on both surfaces.
+    public static let sleepNeedBase     = Color(light: "#0A86D8", dark: "#0A86D8")
+    public static let sleepNeedExertion = Color(light: "#B86E00", dark: "#D97000")
+    public static let sleepNeedCatchUp  = Color(light: "#8A3FF0", dark: "#9A4DFF")
+
     // MARK: HR zones
     public static let zone1 = Color(hex: "#0AA2FF")
     public static let zone2 = Color(hex: "#00FF85")

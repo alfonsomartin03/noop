@@ -2,6 +2,19 @@ import SwiftUI
 import StrandDesign
 import StrandAnalytics
 
+/// Sleep target and sleep debt, side by side (stacked when narrow).
+struct SleepPlanRow: View {
+    var day: String? = nil
+    var body: some View {
+        EqualRowLayout(minWidth: 320, fallbackColumns: 1, spacing: NoopMetrics.gap) {
+            SleepNeedCard(day: day)
+            SleepDebtCard(day: day)
+        }
+        .id("sleep-plan")
+    }
+}
+
+/// The next sleep target and its parts.
 struct SleepNeedCard: View {
     @EnvironmentObject var repo: Repository
     @EnvironmentObject var profile: ProfileStore
@@ -18,38 +31,69 @@ struct SleepNeedCard: View {
     }
 
     private func card(on date: String) -> some View {
-        let estimate = SleepNeed.estimate(endingOn: date, asleepByDay: repo.sleepNeedNights,
-                                          age: profile.sleepNeedAge)
-        return NoopCard {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Next sleep target").font(StrandFont.headline).foregroundStyle(StrandPalette.textPrimary)
-                if let estimate {
-                    Text(DayMath.hm(estimate.upcomingMin))
-                        .font(StrandFont.bodyNumber).foregroundStyle(StrandPalette.textPrimary)
-                    Text(baseline(estimate)).font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
-                    if let debt = estimate.debtMin {
-                        Text("Estimated 7-night sleep debt · \(DayMath.hm(debt))")
-                            .font(StrandFont.subhead).foregroundStyle(StrandPalette.textPrimary)
+        SleepTargetCard(title: date == Repository.dayString(Date()) ? "Tonight's target" : "Next target",
+                        estimate: repo.sleepEstimate(on: date, age: profile.sleepNeedAge), effort: repo.sleepExertion.upcoming[date])
+    }
+}
+
+/// Pure view over one estimate.
+struct SleepTargetCard: View {
+    let title: String
+    let estimate: SleepNeed.Estimate?
+    var effort: SleepNeed.Effort? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(StrandFont.headline).foregroundStyle(StrandPalette.textPrimary)
+            Text(estimate.map { atLeast + DayMath.hm($0.upcomingMin) } ?? "—")
+                .font(StrandFont.number(34, weight: .bold))
+                .foregroundStyle(estimate == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
+                .accessibilityLabel(estimate.map { (partial ? "At least " : "") + DayMath.hm($0.upcomingMin) } ?? "Unavailable")
+            if let e = estimate {
+                composition(e)
+                VStack(spacing: 6) {
+                    row("Baseline", DayMath.hm(e.baseMin), StrandPalette.sleepNeedBase)
+                    row("Exertion", "\(atLeast)+\(DayMath.hm(e.exertionMin))", StrandPalette.sleepNeedExertion)
+                    row("Catch-up", "+\(DayMath.hm(e.catchUpMin))", StrandPalette.sleepNeedCatchUp)
+                    if let left = e.debtAfterTargetMin, let debt = e.debtMin, debt >= 1 {
+                        Divider()
+                        row("Debt after", SleepDebtGraph.debtText(left), nil)
                     }
-                    Text(coverage(estimate)).font(StrandFont.footnote).foregroundStyle(StrandPalette.textSecondary)
-                } else {
-                    Text("The sleep-need estimate is available for adult profiles.")
-                        .font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(NoopMetrics.cardPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .strandSurface(cornerRadius: NoopMetrics.cardRadius)
     }
 
-    private func baseline(_ estimate: SleepNeed.Estimate) -> String {
-        let base = "Adult baseline · \(DayMath.hm(estimate.baseMin))"
-        guard estimate.catchUpMin > 0 else { return base }
-        return "\(base) + \(DayMath.hm(estimate.catchUpMin)) catch-up"
+    private var partial: Bool { effort?.isPartial ?? false }
+    private var atLeast: String { partial ? "≥ " : "" }
+
+    private func composition(_ e: SleepNeed.Estimate) -> some View {
+        GeometryReader { geo in
+            let parts = [(e.baseMin, StrandPalette.sleepNeedBase), (e.exertionMin, StrandPalette.sleepNeedExertion),
+                         (e.catchUpMin, StrandPalette.sleepNeedCatchUp)].filter { $0.0 >= 1 }
+            let width = geo.size.width - CGFloat(parts.count - 1) * 2
+            HStack(spacing: 2) {
+                ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
+                    RoundedRectangle(cornerRadius: 4, style: .continuous).fill(p.1)
+                        .frame(width: max(3, width * p.0 / max(e.upcomingMin, 1)))
+                }
+            }
+        }
+        .frame(height: 12)
+        .accessibilityHidden(true)
     }
 
-    private func coverage(_ estimate: SleepNeed.Estimate) -> String {
-        let covered = "\(estimate.coveredNights) of \(SleepNeed.debtWindowNights) nights tracked"
-        guard estimate.debtMin == nil else { return covered }
-        return "\(covered) · Debt needs \(SleepNeed.minimumCoveredNights) nights"
+    private func row(_ label: String, _ value: String, _ color: Color?) -> some View {
+        HStack(spacing: 8) {
+            if let color { RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 9, height: 9) }
+            Text(label).foregroundStyle(StrandPalette.textSecondary)
+            Spacer(minLength: 12)
+            Text(value).monospacedDigit().foregroundStyle(StrandPalette.textPrimary)
+        }
+        .font(StrandFont.subhead)
+        .accessibilityElement(children: .combine)
     }
 }

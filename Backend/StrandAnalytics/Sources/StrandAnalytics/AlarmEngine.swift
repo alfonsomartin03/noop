@@ -12,7 +12,7 @@ public struct AlarmSpec: Codable, Sendable, Equatable, Identifiable {
         case exact
         /// Wake in the `windowMin` before the latest time when the wearer looks awake or lightly asleep.
         case smart(windowMin: Int)
-        /// Wake in the window once `goalPercent` of the sleep need has been slept.
+        /// Wake in the window once `goalPercent` of the sleep target has been slept.
         case sleepGoal(goalPercent: Int, windowMin: Int)
         public var windowMin: Int {
             switch self { case .exact: return 0; case .smart(let w), .sleepGoal(_, let w): return w }

@@ -25,6 +25,7 @@ final class Repository: ObservableObject {
     /// episode — the sleep screen's session list and correction controls read this.
     @Published var recentSleepEpisodes: [CachedSleepSession] = []
     @Published private(set) var sleepNeedNights: [String: Double] = [:]
+    @Published private(set) var sleepExertion = SleepNeed.Exertion()
     @Published var loaded = false
     /// Bumped whenever new strap data lands in the store; screens key their loads on it.
     @Published var dataVersion = 0
@@ -57,6 +58,7 @@ final class Repository: ObservableObject {
         let imported: [DailyMetric], computed: [DailyMetric]
         let impSleep: [CachedSleepSession], compSleep: [CachedSleepSession]
         let sleepNeedNights: [String: Double]
+        let sleepExertion: SleepNeed.Exertion
         let readAt: Date
     }
 
@@ -106,6 +108,9 @@ final class Repository: ObservableObject {
         let lo = nowTs - nDays * 86_400, hi = nowTs + 86_400
         let frontier = (try? await store.latestHRSampleTs(deviceId: deviceId)) ?? 0
         let computedSleep = (try? await store.sleepSessions(deviceId: computedDeviceId, from: lo, to: hi, limit: 4000)) ?? []
+        let workouts = (try? await store.workouts(deviceId: computedDeviceId, from: lo, to: nowTs, limit: Int.max)) ?? []
+        let loads = ((try? await store.loadRecords(deviceId: computedDeviceId, from: fromDay, to: toDay)) ?? [])
+            .compactMap(SessionLoadRecord.init(row:))
         return Rows(
             imported: (try? await store.dailyMetrics(deviceId: deviceId, from: fromDay, to: toDay)) ?? [],
             computed: (try? await store.dailyMetrics(deviceId: computedDeviceId, from: fromDay, to: toDay)) ?? [],
@@ -113,7 +118,26 @@ final class Repository: ObservableObject {
             compSleep: computedSleep,
             sleepNeedNights: SleepNeed.observedSleep(episodes: computedSleep, knownThrough: min(nowTs, frontier),
                                                      dayForTimestamp: AnalyticsEngine.dayString),
+            sleepExertion: SleepNeed.exertion(episodes: computedSleep, workouts: workouts, loads: loads, through: min(nowTs, frontier),
+                                             dayForTimestamp: AnalyticsEngine.dayString,
+                                             dayStart: { ZoneTimeline.shared.dayRange($0)?.from }),
             readAt: now)
+    }
+
+    /// The sleep target set for the night now in progress: the one shown the evening before, so it neither moves with the
+    /// night being slept nor depends on whether bedtime was before or after midnight. Nil where the model has no estimate.
+    func targetForNight(startingAt start: Int, sessionId: String, age: Int?) -> Double? {
+        let wake = recentSleepEpisodes.filter { $0.isMainSleep && $0.sessionId != sessionId && $0.endTs <= start && start - $0.endTs < 36 * 3600 }
+            .map(\.endTs).max()
+        // Without a tracked previous wake: the date the evening belonged to.
+        let eve = Self.dayString(Date(timeIntervalSince1970: TimeInterval(wake ?? start - 12 * 3600)))
+        return sleepEstimate(on: eve, age: age)?.upcomingMin
+    }
+
+    /// The sleep estimate as of `day`: its debt, and the target for the night that follows.
+    func sleepEstimate(on day: String, age: Int?) -> SleepNeed.Estimate? {
+        SleepNeed.estimate(endingOn: day, asleepByDay: sleepNeedNights, age: age,
+                           historicalExertion: sleepExertion.historicalMinutes, upcomingExertion: sleepExertion.upcomingMinutes(day))
     }
 
     /// Expose the shared store handle (used by the importer to persist mapped rows).
@@ -163,6 +187,7 @@ final class Repository: ObservableObject {
         assign(\.official, Dictionary(imported.map { ($0.day, $0) }, uniquingKeysWith: { _, b in b }))
         assign(\.estimates, Dictionary(computed.map { ($0.day, $0) }, uniquingKeysWith: { _, b in b }))
         assign(\.sleepNeedNights, rows.sleepNeedNights)
+        assign(\.sleepExertion, rows.sleepExertion)
         assign(\.loaded, true)
     }
 
