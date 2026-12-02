@@ -15,7 +15,7 @@ Single LLM-maintained entry point: rules, current state, routing and file index.
 - Refreshed **2026-11-20** (America/New_York), after the #25 close-out cleanup; v0.2.0 release 2026-11-27; **v1.0.0 Mac-only release 2026-11-27** (DMG, branch `release/1.0`). Planning links updated 2026-11-21; R18 + event-120 hold-outs recorded 2026-11-26.
 - **NOOP**: local-only macOS companion for WHOOP 4.0/5.0 straps. Internal target/scheme/package prefix **Strand**; bundle `com.noopapp.noop`, product `NOOP.app`, v1.2.0 (5) on `main`. GitHub distributes the universal Mac DMG. The same source builds the iPhone companion through Xcode. `release/1.0` retains the v1.0.0 (3) Mac-only maintenance line. v0.2.0 (2) was the first pre-release.
 - 437 first-party files (tracked + non-ignored untracked, excluding this file). Size hotspots: `BLEManager.swift` ~2.0k lines, `SleepStager.swift` ~1.3k, `OnboardingWizard.swift` ~1.1k, `TrendSections.swift` ~0.9k — search, don't read whole.
-- Test methods (counts in files; pass results are in §8): WhoopProtocol 196, WhoopStore 141, StrandAnalytics 527, StrandImport 14, StrandSync 49, StrandDesign 40 (2 snapshot tests need `STRAND_SNAPSHOT_DIR`), hosted StrandTests 127 (8 env-gated renders: `NOOP_RENDER_TRENDS/OVERVIEW/HEALTH/SETTINGS/ACTIVITY=1`), Python whoop_re + reverse_engineer.
+- Test methods (counts in files; pass results are in §8): WhoopProtocol 196, WhoopStore 141, StrandAnalytics 527, StrandImport 14, StrandSync 49, StrandDesign 40 (2 snapshot tests need `STRAND_SNAPSHOT_DIR`), hosted StrandTests 131 (8 env-gated renders: `NOOP_RENDER_TRENDS/OVERVIEW/HEALTH/SETTINGS/ACTIVITY=1`), Python whoop_re + reverse_engineer.
 - Strap research (#25 and #38–#48) is **closed**; outcomes + passive backlog in `docs/reverse-engineering/EVIDENCE_MATRIX.md` §8. Open: #49 functional-age follow-ups.
 
 ## 2 · Architecture and routing
@@ -106,6 +106,7 @@ Packages (Swift tools 5.9; declare macOS 13 / iOS 17; initial five verified on i
 ### Alarms
 
 - `AlarmEngine` (planning, DST), `SmartWake` (`smart-wake-v2-hr`: 20-s windows, 60 s sustained, threshold 0.45→0.35; experimental, synthetic traces only). Delivery: SET(now+60) → RUN → haptics event within 40 s = "strap reported"; failures re-arm the deadline and the Mac rings. Deadline arm reads before writing (writes 49 → 2/day, CONFIRMED). Follow-up buzzes every 3 min (≤ 3). "I'm awake — skip" is explicit only; nothing auto-suppresses an alarm.
+- Strap dismissals that arrive only in a history replay (link down when the wearer double-tapped, e.g. the Mac asleep between dark wakes) count: event 100 reason 2 within 10 min after a known ring of the same occurrence (NOOP's buzz, or the stored alarm matched by its strap time) finishes it — early-wake fallback, follow-up, open delivery. A disconnect keeps `armedKey` (the strap keeps its stored alarm), so a late Mac deadline never buzzes on top of it. A follow-up never re-buzzes the strap blind (link lost since the last ring) unless the strap reported that ring ended undismissed (reason 0/1); it waits, then stops at the 20-min horizon.
 - On-device alarm confirmed only for fw 50.43.1.0. Smart wake needs the Mac awake, NOOP running and connected.
 
 ## 4 · Known issues and limits
@@ -217,9 +218,9 @@ Format: `file` — purpose. Tests list `Suite(methods)`.
 ### `Apps/Strand/Resources`
 - `Info.plist`, `Strand.entitlements`, `Assets.xcassets/` (`Contents.json`, `AppIcon.appiconset/Contents.json` + icons).
 
-### `Apps/StrandTests` (hosted, 127)
+### `Apps/StrandTests` (hosted, 131)
 - `SleepNeedIntegrationTests` — repository ledger, stored workout load, graph and matching phone values (synthetic).
-- `TrendsAuditTests.swift` = `TrendWindowTests`(9) + `TrendsRenderTests`(4, env). `HeartRateCardRenderTests`(1, env), `ActivationLoadTests`(3), `SleepPairingImportTests`(2), `StrapStepsTests`(4), `ActivityTileTests`(2, 1 env), `FieldProvenanceTests`(2), `AlarmControllerTests`(35), `NightlyMaxHRVTests`(6), `BluetoothChoiceTests`(5), `CollectorBatteryTests`(2), `LivePresentationTests`(16), `HistoryAckGateTests`(5), `FunctionalAgeRenderTests`(1, env), `FunctionalAgeInputsTests`(1), `ClockResyncPolicyTests`(4), `RawHistoryArchiveTests`(7), `ProfileCardRenderTests`(1, env) + `ProfileStoreAgeTests`(1), `OutsideClickDismissTests`(4), `PhoneCollectionTests`(3), `StrandSmokeTests`(1).
+- `TrendsAuditTests.swift` = `TrendWindowTests`(9) + `TrendsRenderTests`(4, env). `HeartRateCardRenderTests`(1, env), `ActivationLoadTests`(3), `SleepPairingImportTests`(2), `StrapStepsTests`(4), `ActivityTileTests`(2, 1 env), `FieldProvenanceTests`(2), `AlarmControllerTests`(39), `NightlyMaxHRVTests`(6), `BluetoothChoiceTests`(5), `CollectorBatteryTests`(2), `LivePresentationTests`(16), `HistoryAckGateTests`(5), `FunctionalAgeRenderTests`(1, env), `FunctionalAgeInputsTests`(1), `ClockResyncPolicyTests`(4), `RawHistoryArchiveTests`(7), `ProfileCardRenderTests`(1, env) + `ProfileStoreAgeTests`(1), `OutsideClickDismissTests`(4), `PhoneCollectionTests`(3), `StrandSmokeTests`(1).
 
 ### `Backend/WhoopProtocol`
 - Sources: `DeviceFamily`, `Framing` (CRC, `Reassembler`), `Interpreter`, `Schema` (+ `Resources/whoop_protocol.json`), `Values`, `PostHooks`, `Streams` (incl. 5.0 realtime/historical), `HistoricalStreams`, `HistoricalMeta`, `OpsCounters`, `Whoop5RealtimeTally`, `Whoop5ConfigRead`, `Whoop5Messages` (+ `Whoop5Charging`, `Whoop5Alarm`), `ChargingModel`, `BatteryPolicy`, `DeviceClock`, `SyncCoverage`, `Redaction`, `WhoopProtocol` (schema URL).
@@ -265,6 +266,8 @@ Format: `file` — purpose. Tests list `Suite(methods)`.
 ## 8 · Verification record
 
 What is established, and how (older per-change rows are in git history and the merged PRs):
+
+- **2026-12-02 repeated alarm after strap dismissal:** cause read from the unified log + `pmset -g log`: Mac asleep on battery, each buzz (08:12 early, 08:30 stored fallback, 08:32 late Mac deadline) went out in a dark wake and the link dropped ~3 s later, so double taps only came back in the 08:25 history pull, which NOOP ignored; the drop had also cleared `armedKey`. PASS hosted 131 (8 env skips; +4 alarm tests, 2 replaced). NOT done: a real alarm morning with the fix; alarm-history DB rows not read (container access blocked).
 
 - **2026-12-01 simpler sleep screens:** PASS hosted 127 (8 env skips; `testClickAfterSheetEndedIsLeftAlone` fails while the Mac's screen is locked, on clean `main` too), StrandAnalytics 527, StrandPhone simulator build. Looked at in the Debug app on a DB copy: Sleep detail, Last night, Trends ▸ Sleep (top), Alarms; light/dark, 1000/1180 pt. The card's destination is unit-tested, not clicked. Fixed: empty card under the next alarm.
 
@@ -349,6 +352,7 @@ git ls-files --cached --others --exclude-standard | grep -v -e '^AGENTS.md$' -e 
 
 | Date | Change | Checks / remaining |
 | --- | --- | --- |
+| 2026-12-02 | Alarm fix: replayed strap dismissals finish the occurrence; no Mac buzz on top of the strap's stored alarm after a disconnect; no blind follow-up buzzes. | Hosted 131 pass; no hardware morning yet. |
 | 2026-12-01 | Simpler sleep screens: backlog graph only in Trends ▸ Sleep, tappable debt card elsewhere, sentences and repeated charts removed. | Hosted 127 pass; seen in the app on a DB copy. v1.2.0 build 5, signed universal Release built. |
 | 2026-12-01 | Sleep need v3 (#107): exertion from measured load, larger catch-up from 5 nights, separate parts, remaining debt, sleep-debt graph; "usual" label for the performance denominator; sleep-goal alarms use the target. | All suites pass; held-out vs WHOOP need only. |
 | 2026-12-01 | Sleep estimates account for detected workouts and appear on Alarms. Existing sync and scoring refresh the values. | Targeted analytics, hosted Mac and iPhone Simulator checks passed. Exertion calibration remains open. |
@@ -356,4 +360,3 @@ git ls-files --cached --others --exclude-standard | grep -v -e '^AGENTS.md$' -e 
 | 2026-12-01 | Split development into Backend and Apps workstreams with matching GitHub issue labels and templates. Sleep need and accumulated debt tracked in #107. | Six package suites, Mac hosted tests and iPhone Simulator build passed. Hardware unverified. |
 | 2026-11-28 | Phone/Mac robustness (#77–#81): durable receipts and batch numbers, request timeouts, pre-auth limits, restore before listening, undecoded files deleted from the phone, fragments can't swallow frames, late data refreshes old-day detail, honest phone status, no backups of phone data. | All suites + simulator round trip pass; no hardware run. |
 | 2026-11-27 | iPhone detail pages (Recovery / Sleep / Strain, static numbers like WHOOP's); Mac computes per-day detail (sleep need/times, energy, HR, zones, workouts) into the summaries; score cache tied to the Mac archive (fixes a stale cursor after a restore). | All suites pass; simulator values matched the DB copy. |
-| 2026-11-27 | #81: phone deletes data 48 h after a current, trusted Mac receipt (one transaction per batch, rowids protected); Mac restore/replacement re-queues what the phone still holds and flags deleted spans; storage + warnings on the phone; operating notes. | WhoopStore 135, StrandSync 42 pass; no hardware run. |

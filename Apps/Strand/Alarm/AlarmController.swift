@@ -154,6 +154,17 @@ final class AlarmController: ObservableObject {
     private var slotHoldUntil: Date?
     /// Last strap-driven ring matched to an occurrence (for dismissal attribution).
     private var lastStrapRing: (key: String, at: Date)?
+    /// Rings attributed to an occurrence (Mac time): NOOP's own buzzes and the strap's stored alarm, seen live or in a
+    /// history replay. A dismissal replayed after the link came back is matched against these (2026-12-02: the Mac
+    /// slept between dark wakes, every double tap arrived only in the next history pull, and the alarm kept ringing).
+    private var rings: [(key: String, at: Date)] = []
+    /// Last ring-now RUN sent, to attribute a replayed APP_DRIVEN_ALARM_EXECUTED / HAPTICS_FIRED.
+    private var lastRunSent: (key: String, at: Date)?
+    /// Occurrences whose ring the strap reported ending WITHOUT a user dismissal (expired / error).
+    private var undismissed: Set<String> = []
+    /// Since when the strap link has been continuously ready (nil while down). A follow-up only re-buzzes blind (link
+    /// lost since the ring, so a double tap could not be seen) when the strap reported the ring ended undismissed.
+    private var linkUpSince: Date?
     private var pendingRows: [AlarmEventRow] = []
     private var flushing = false
 
@@ -258,6 +269,7 @@ final class AlarmController: ObservableObject {
     /// Link-only attach (tests).
     func attach(link: AlarmStrapLink) {
         self.link = link
+        linkUpSince = link.alarmLinkReady ? now() : nil
         reschedule()
         loadHistory()
     }
@@ -576,6 +588,9 @@ final class AlarmController: ObservableObject {
         var follow: [AlarmDeliveryTransaction.Action] = []
         // Exact attribution of the strap's own alarm firing: its time equals a time NOOP stored (±2 s).
         if e.kind == .strapAlarmExecuted, let k = armedTargets.first(where: { abs(Int($0.value) - e.unix) <= 2 })?.key { occurrence = k }
+        if !live, let signal, let t = mapped {
+            occurrence = replayed(signal, at: t, strapRing: occurrence) ?? occurrence
+        }
         if live, let signal, let t = mapped {
             if var d = delivery, let actions = d.handle(signal: signal, at: t) {
                 delivery = d
@@ -583,6 +598,7 @@ final class AlarmController: ObservableObject {
                 follow = actions
             } else if signal == .strapAlarmExecuted, let k = occurrence {
                 lastStrapRing = (k, t)
+                noteRing(k, at: t)
                 if next.map(Self.key) == k || completed.contains(k) { slotHoldUntil = nil }
             } else if case .hapticsTerminated(let reason) = signal, let r = lastStrapRing, t.timeIntervalSince(r.at) < 600, t >= r.at {
                 occurrence = r.key
@@ -590,6 +606,8 @@ final class AlarmController: ObservableObject {
                     record(AlarmHistoryKind.dismissal, r.key, ["source": "strap"], at: t)
                     if followUp?.key == r.key { followUp = nil; persist() }
                     withdrawNotifications(for: r.key)
+                } else {
+                    undismissed.insert(r.key)
                 }
                 lastStrapRing = nil
             } else if signal == .doubleTap, let r = lastStrapRing, t.timeIntervalSince(r.at) < 600, t >= r.at {
@@ -609,6 +627,56 @@ final class AlarmController: ObservableObject {
         }
     }
 
+    /// A strap event replayed in a history pull (the link was down when it happened). It may attribute a ring, or a
+    /// user dismissal of a ring NOOP knows about for the same occurrence (within the dismissal window after it): the
+    /// wearer double-tapped, so the occurrence is finished even though NOOP only learns it now.
+    private func replayed(_ signal: AlarmStrapSignal, at t: Date, strapRing: String?) -> String? {
+        switch signal {
+        case .strapAlarmExecuted:
+            if let k = strapRing { noteRing(k, at: t) }
+            return strapRing
+        case .appAlarmExecuted, .hapticsFired:
+            guard let r = lastRunSent, t >= r.at.addingTimeInterval(-AlarmDeliveryTransaction.matchSlack),
+                  t <= r.at.addingTimeInterval(AlarmDeliveryTransaction.hapticsTimeout + AlarmDeliveryTransaction.responseTimeout)
+            else { return nil }
+            noteRing(r.key, at: t)
+            return r.key
+        case .doubleTap:
+            return ring(endedBy: t)?.key
+        case .hapticsTerminated(let reason):
+            guard let r = ring(endedBy: t) else { return nil }
+            if reason == 2 { replayedDismissal(r.key, at: t) } else { undismissed.insert(r.key) }
+            return r.key
+        }
+    }
+
+    private func noteRing(_ key: String, at t: Date) {
+        rings.removeAll { now().timeIntervalSince($0.at) > 3 * 3600 }
+        guard !rings.contains(where: { $0.key == key && abs($0.at.timeIntervalSince(t)) < 5 }) else { return }
+        rings.append((key, t))
+        rings.sort { $0.at < $1.at }
+    }
+
+    /// The latest known ring that an event at `t` can end (from just before it to the dismissal window after it).
+    private func ring(endedBy t: Date) -> (key: String, at: Date)? {
+        rings.last { t >= $0.at.addingTimeInterval(-AlarmDeliveryTransaction.matchSlack)
+            && t.timeIntervalSince($0.at) <= AlarmDeliveryTransaction.dismissalWindow }
+    }
+
+    /// A strap dismissal that arrived only in a history replay: finish whatever is still pending for that occurrence
+    /// (early-wake fallback, deadline follow-up, an open delivery). Idempotent: a copy of a live dismissal changes nothing.
+    private func replayedDismissal(_ key: String, at t: Date) {
+        undismissed.remove(key)
+        let isNext = next.map(Self.key) == key && !completed.contains(key)
+        guard followUp?.key == key || delivery?.occurrenceId == key || isNext else { return }
+        record(AlarmHistoryKind.dismissal, key, ["source": "strap", "replayed": true], at: t, dedupe: "dismissal:replay:\(key)")
+        if let d = delivery, d.occurrenceId == key { var c = d; let a = c.cancel(); delivery = c; apply(a, for: c); delivery = nil }
+        if followUp?.key == key { followUp = nil; persist() }
+        if isNext, let o = next { complete(o, key: key) }   // re-arms the strap slot for the following occurrence
+        withdrawNotifications(for: key)
+        status = "Dismissed on the strap at \(t.formatted(date: .omitted, time: .shortened))"
+    }
+
     func linkDropped() {
         if var d = delivery { let a = d.linkDropped(); delivery = d; apply(a, for: d) }
         if let p = pendingArm {
@@ -616,7 +684,9 @@ final class AlarmController: ObservableObject {
             pendingArm = nil
             states[p.alarmId] = .unknown
         }
-        armedKey = nil
+        // The strap keeps its stored alarm while disconnected (H04): `armedKey` stays, so a late Mac deadline doesn't
+        // buzz on top of a strap that already rang by itself. The next connect verifies the slot again.
+        linkUpSince = nil
     }
 
     // MARK: evidence
@@ -630,6 +700,7 @@ final class AlarmController: ObservableObject {
 
     func tick(now t: Date) {
         if !pendingRows.isEmpty { flush() }   // retry history that couldn't be saved
+        if link?.alarmLinkReady == true { if linkUpSince == nil { linkUpSince = t } } else { linkUpSince = nil }
         // Timeouts first.
         if var d = delivery { let a = d.tick(now: t); delivery = d; apply(a, for: d) }
         if let p = pendingArm, t.timeIntervalSince(p.sentAt) > AlarmDeliveryTransaction.responseTimeout {
@@ -777,6 +848,15 @@ final class AlarmController: ObservableObject {
         if let r = lastStrapRing, r.key == f.key, t.timeIntervalSince(r.at) < Self.followUpInterval {
             f.nextCheck = r.at.addingTimeInterval(Self.followUpInterval); followUp = f; return   // strap's own alarm is ringing
         }
+        // Blind: the link was down at some point since the last ring, so a double tap on the strap could not be seen
+        // (it arrives with the next history pull). Buzz again only when the strap reported that ring ended undismissed.
+        let lastRing = max(f.deadline, rings.last { $0.key == f.key }?.at ?? f.deadline)
+        if link?.alarmLinkReady == true, linkUpSince.map({ $0 > lastRing }) ?? true, !undismissed.contains(f.key) {
+            record(AlarmHistoryKind.followUp, f.key, ["action": "waiting",
+                   "detail": "Strap link lost since it rang: a dismissal on the strap can't be seen yet"], dedupe: "followup-blind:\(f.key)")
+            f.nextCheck = t.addingTimeInterval(30); followUp = f; return
+        }
+        undismissed.remove(f.key)
         f.attempts += 1
         f.nextCheck = t.addingTimeInterval(Self.followUpInterval)
         followUp = f
@@ -835,6 +915,7 @@ final class AlarmController: ObservableObject {
             case .sendRun:
                 if let seq = link?.sendAlarmCommand(.run) {
                     delivery?.runSent(seq: seq, at: now())
+                    lastRunSent = (key, now())
                     record(AlarmHistoryKind.commandRequested, key, ["command": "run", "seq": Int(seq)])
                 } else if var t = delivery {
                     let more = t.linkDropped(); delivery = t; apply(more, for: t)
@@ -853,11 +934,13 @@ final class AlarmController: ObservableObject {
                 if let o = next, Self.key(o) == key, !completed.contains(key) { complete(o, key: key) }
                 withdrawNotifications(for: key)
             case .terminated(let reason, let at):
+                undismissed.insert(key)
                 record(AlarmHistoryKind.deliveryOutcome, key, ["outcome": "terminated", "detail": "Haptics ended (reason \(reason.map(String.init) ?? "?")) without a dismissal"], at: at)
                 syncDeviceAlarm()   // not dismissed: put the deadline fallback back on the strap
             case .settled(let outcome):
                 switch outcome {
                 case .strapReported:
+                    noteRing(key, at: d.hapticsAt ?? d.runSentAt ?? d.setSentAt)
                     record(AlarmHistoryKind.deliveryOutcome, key, ["outcome": "strapReported"])
                     status = (status ?? "").replacingOccurrences(of: " — strap buzz requested", with: " — strap reported vibration")
                 case .unconfirmed(let why), .failed(let why):
