@@ -192,24 +192,59 @@ final class AlarmControllerTests: XCTestCase {
         XCTAssertEqual(AlarmHistory.summarize(a.history).first?.status, .failed)
     }
 
-    /// Live strap events complete the occurrence; a history replay of a dismissal never does.
-    func testLiveDismissalCompletesButHistoryReplayDoesNot() {
+    /// Live strap events complete the occurrence; a later replay of the same dismissal changes nothing more.
+    func testLiveDismissalCompletesAndItsReplayIsHarmless() {
         let (a, link, clock, o) = smartSetup()
         feedHighHR(a, clock, from: o.windowStart.addingTimeInterval(60))
         respond(a, 66, seq: link.last!.seq); respond(a, 68, seq: link.last!.seq)
         clock.now = clock.now.addingTimeInterval(1)
         a.handle(event: event(60, at: clock.now), live: true)                        // HAPTICS_FIRED
         XCTAssertEqual(AlarmHistory.summarize(a.history).first?.status, .strapReportedVibration)
-        a.handle(event: event(100, at: clock.now.addingTimeInterval(5), body: [0, 2]), live: false)   // replayed
-        XCTAssertTrue(a.fallbackPending)
-        XCTAssertEqual(a.next, o)
         a.handle(event: event(100, at: clock.now.addingTimeInterval(6), body: [0, 2]), live: true)
         XCTAssertFalse(a.fallbackPending)
         XCTAssertNotEqual(a.next, o)
+        a.handle(event: event(100, at: clock.now.addingTimeInterval(6), body: [0, 2]), live: false)   // same event, replayed
+        XCTAssertEqual(a.history.filter { $0.kind == AlarmHistoryKind.dismissal && $0.occurrenceId == AlarmController.key(o) }.count, 1)
         XCTAssertEqual(AlarmHistory.summarize(a.history).first { $0.id == AlarmController.key(o) }?.status, .dismissedOnStrap)
-        // The replayed copy was kept as unmatched history, the live copy deduplicated by key.
         let dupKeys = a.history.compactMap(\.dedupeKey).filter { $0.hasPrefix("strap:100") }
         XCTAssertEqual(Set(dupKeys).count, dupKeys.count)
+    }
+
+    /// 2026-12-02: the Mac slept between dark wakes, the link dropped seconds after the early buzz, and the double tap
+    /// only came back in the next history pull. That replayed dismissal must finish the occurrence, so neither the
+    /// strap's stored fallback nor the Mac rings again at the deadline.
+    func testDismissalReplayedAfterTheLinkDroppedFinishesTheEarlyWake() {
+        let (a, link, clock, o) = smartSetup()
+        feedHighHR(a, clock, from: o.windowStart.addingTimeInterval(60))
+        respond(a, 66, seq: link.last!.seq); respond(a, 68, seq: link.last!.seq)
+        let rang = clock.now.addingTimeInterval(1)
+        a.handle(event: event(60, at: rang), live: true)                             // buzzed…
+        link.alarmLinkReady = false; a.linkDropped()                                  // …and the Mac went back to sleep
+        XCTAssertTrue(a.fallbackPending)
+        // Reconnect ten minutes later; the history pull replays the double tap.
+        clock.now = rang.addingTimeInterval(600); link.alarmLinkReady = true; a.tick(now: clock.now)
+        a.handle(event: event(14, at: rang.addingTimeInterval(8)), live: false)       // DOUBLE_TAP
+        a.handle(event: event(100, at: rang.addingTimeInterval(8), body: [0, 2]), live: false)
+        XCTAssertFalse(a.fallbackPending)
+        XCTAssertNotEqual(a.next, o)
+        XCTAssertEqual(AlarmHistory.summarize(a.history).first { $0.id == AlarmController.key(o) }?.status, .dismissedOnStrap)
+        guard case .set(let t)? = link.last?.cmd else { return XCTFail("strap slot not moved to the next occurrence") }
+        XCTAssertGreaterThan(Double(t), o.deadline.timeIntervalSince1970 + 3600)
+        let runs = link.runs
+        for k in 0...20 { at(a, clock, o.deadline.addingTimeInterval(Double(k) * 60)) }
+        XCTAssertEqual(link.runs, runs, "no buzz at or after the deadline")
+        XCTAssertFalse(a.followUpPending)
+    }
+
+    /// A replayed dismissal that no known ring of the occurrence explains (too long after it) changes nothing.
+    func testUnattributableReplayedDismissalIsIgnored() {
+        let (a, link, clock, o) = smartSetup()
+        feedHighHR(a, clock, from: o.windowStart.addingTimeInterval(60))
+        respond(a, 66, seq: link.last!.seq); respond(a, 68, seq: link.last!.seq)
+        a.handle(event: event(60, at: clock.now), live: true)
+        a.handle(event: event(100, at: clock.now.addingTimeInterval(AlarmDeliveryTransaction.dismissalWindow + 60), body: [0, 2]), live: false)
+        XCTAssertTrue(a.fallbackPending)
+        XCTAssertEqual(a.next, o)
     }
 
     func testDisconnectDuringDeliveryFailsAndKeepsFallback() {
@@ -333,12 +368,43 @@ final class AlarmControllerTests: XCTestCase {
         XCTAssertEqual(AlarmHistory.summarize(a.history).first { $0.id == AlarmController.key(o) }?.followUpBuzzes, AlarmController.maxFollowUps)
     }
 
-    func testHistoryReplayDismissalDoesNotEndTheFollowUp() {
-        let (a, _, clock, o) = exactSetup()
+    func testHistoryReplayDismissalOfTheStoredAlarmEndsTheFollowUp() {
+        let (a, link, clock, o) = exactSetup()
         at(a, clock, o.deadline.addingTimeInterval(1))
-        a.handle(event: event(57, at: o.deadline), live: false)
+        a.handle(event: event(57, at: o.deadline), live: false)                                 // matched by stored time
         a.handle(event: event(100, at: o.deadline.addingTimeInterval(20), body: [0, 2]), live: false)
+        XCTAssertFalse(a.followUpPending)
+        for k in 1...10 { at(a, clock, o.deadline.addingTimeInterval(Double(k) * 120)) }
+        XCTAssertEqual(ringNowSets(link, after: o.deadline), 0)
+        XCTAssertEqual(AlarmHistory.summarize(a.history).first { $0.id == AlarmController.key(o) }?.status, .dismissedOnStrap)
+    }
+
+    /// The link dropped before the deadline and the Mac woke minutes late: the strap's stored alarm already rang by
+    /// itself, so NOOP doesn't buzz on top of it, and doesn't follow up blind (a double tap could not be seen) unless
+    /// the strap later reports that ring ended without a dismissal.
+    func testLateMacAfterLinkLossNeitherDoubleRingsNorFollowsUpBlind() {
+        let (a, link, clock, o) = exactSetup()
+        at(a, clock, o.deadline.addingTimeInterval(-300))
+        link.alarmLinkReady = false; a.linkDropped()
+        clock.now = o.deadline.addingTimeInterval(174); link.alarmLinkReady = true; a.tick(now: clock.now)
         XCTAssertTrue(a.followUpPending)
+        for k in 1...12 { at(a, clock, o.deadline.addingTimeInterval(174 + Double(k) * 30)) }
+        XCTAssertEqual(ringNowSets(link, after: o.deadline), 0, "no buzz on top of the strap's own alarm, none blind")
+        XCTAssertTrue(a.followUpPending)
+        // The pull replays the stored alarm ringing and expiring undismissed: now a follow-up buzz is right.
+        a.handle(event: event(57, at: o.deadline), live: false)
+        a.handle(event: event(100, at: o.deadline.addingTimeInterval(60), body: [0, 0]), live: false)
+        at(a, clock, clock.now.addingTimeInterval(30))
+        XCTAssertEqual(ringNowSets(link, after: o.deadline), 1)
+    }
+
+    func testBlindFollowUpStopsAtTheHorizon() {
+        let (a, link, clock, o) = exactSetup()
+        link.alarmLinkReady = false; a.linkDropped()
+        clock.now = o.deadline.addingTimeInterval(60); link.alarmLinkReady = true; a.tick(now: clock.now)
+        for k in 1...50 { at(a, clock, o.deadline.addingTimeInterval(60 + Double(k) * 30)) }
+        XCTAssertEqual(ringNowSets(link, after: o.deadline), 0)
+        XCTAssertFalse(a.followUpPending)
     }
 
     func testInAppDismissalEndsTheFollowUp() {
