@@ -140,6 +140,32 @@ final class Repository: ObservableObject {
                            historicalExertion: sleepExertion.historicalMinutes, upcomingExertion: sleepExertion.upcomingMinutes(day))
     }
 
+    /// Recommended bedtime and wake time for the coming night (`SleepSchedule`): tonight's sleep target placed against the
+    /// usual times of the last 14 days' main sleeps, anchored on an alarm due within 24 h. Under 18 the adult model is not
+    /// used; the target is then 9 h (AASM teen range 8–10 h).
+    func sleepSchedule(now: Date = Date(), age: Int?, alarmDeadline: Date?) -> SleepSchedule.Recommendation? {
+        let nowTs = Int(now.timeIntervalSince1970)
+        let zones = ZoneTimeline.shared
+        let nights = sleeps
+            .filter { $0.isMainSleep && $0.endTs <= nowTs && nowTs - $0.endTs <= SleepSchedule.windowNights * 86_400 && $0.endTs > $0.startTs }
+            .sorted { $0.endTs < $1.endTs }
+            .map { s -> SleepSchedule.Night in
+                let zone = zones.zone(forSpan: s.startTs, s.endTs)
+                let bed = zones.hourMinute(s.startTs, in: zone), wake = zones.hourMinute(s.endTs, in: zone)
+                return .init(bedMin: bed.hour * 60 + bed.minute, wakeMin: wake.hour * 60 + wake.minute, efficiency: s.efficiency)
+            }
+        let target = SleepNeed.supportsAge(age)
+            ? (sleepEstimate(on: Self.dayString(now), age: age)?.upcomingMin ?? SleepNeed.floorMin)
+            : 540
+        let alarmWake = alarmDeadline.flatMap { d -> Int? in
+            let ts = Int(d.timeIntervalSince1970)
+            guard ts > nowTs, ts - nowTs <= 24 * 3600 else { return nil }
+            let hm = zones.hourMinute(ts)
+            return hm.hour * 60 + hm.minute
+        }
+        return SleepSchedule.recommend(nights: nights, targetMin: target, alarmWakeMin: alarmWake)
+    }
+
     /// Expose the shared store handle (used by the importer to persist mapped rows).
     func storeHandle() async -> WhoopStore? { await ensureStore() }
 

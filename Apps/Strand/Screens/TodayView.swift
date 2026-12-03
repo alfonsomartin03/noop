@@ -42,7 +42,7 @@ struct TodayView: View {
                 PairingResetNotice()
                 ConnectionStrip()
                 SyncProgressStrip()
-                NextAlarmLink()
+                TonightSleepCard { open(.sleep) }
                 WeekStrip(activeDay: activeDay, byDay: byDay) { selectedDay = $0 }
                 if let detail {
                     detailPage(detail).transition(.opacity)
