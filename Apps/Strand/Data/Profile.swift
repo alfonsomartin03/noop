@@ -7,10 +7,33 @@ import StrandAnalytics
 @MainActor
 // Each property writes itself to UserDefaults in didSet, so there is no separate 'save' step.
 final class ProfileStore: ObservableObject {
-    @Published var age: Int { didSet { d.set(age, forKey: K.age) } }
-    @Published var sex: String { didSet { d.set(sex, forKey: K.sex) } }          // "male" | "female" | "nonbinary"
-    @Published var weightKg: Double { didSet { d.set(weightKg, forKey: K.weight) } }
-    @Published var heightCm: Double { didSet { d.set(heightCm, forKey: K.height) } }
+    @Published var age: Int { didSet { d.set(age, forKey: K.age); stamp(K.age) } }
+    @Published var sex: String { didSet { d.set(sex, forKey: K.sex); stamp(K.sex) } }          // "male" | "female" | "nonbinary"
+    @Published var weightKg: Double { didSet { d.set(weightKg, forKey: K.weight); stamp(K.weight) } }
+    @Published var heightCm: Double { didSet { d.set(heightCm, forKey: K.height); stamp(K.height) } }
+
+    // MARK: Entered values (#115)
+    //
+    // The properties above fall back to defaults (30, male, 178 cm, 75 kg) when nothing was ever saved. A value is
+    // "entered" only when its key exists; each save also records when (`<key>.updatedAt`). Models that must not run on
+    // fallbacks (the Fitness Scale) read these instead.
+
+    private func stamp(_ key: String) { d.set(Date().timeIntervalSince1970, forKey: key + ".updatedAt") }
+    private func entered(_ key: String) -> Bool { d.object(forKey: key) != nil }
+    func updatedAt(_ key: String) -> Date? { (d.object(forKey: key + ".updatedAt") as? Double).map { Date(timeIntervalSince1970: $0) } }
+
+    var enteredSex: String? { entered(K.sex) ? sex : nil }
+    var enteredHeightCm: Double? { entered(K.height) ? heightCm : nil }
+    var enteredWeightKg: Double? { entered(K.weight) ? weightKg : nil }
+    var sexUpdatedAt: Date? { updatedAt(K.sex) }
+    var heightUpdatedAt: Date? { updatedAt(K.height) }
+    var weightUpdatedAt: Date? { updatedAt(K.weight) }
+
+    /// Fitness Scale profile on `asOf`: continuous age from a birth date, else a declared age; only entered values.
+    func fitnessProfile(asOf: Date = Date()) -> FitnessScaleInputs.Profile {
+        let years = birthDate.flatMap { FunctionalAge.chronologicalAge(birth: $0, asOf: asOf) } ?? (entered(K.age) ? Double(age) : nil)
+        return .init(ageYears: years, sex: enteredSex, heightCm: enteredHeightCm, weightKg: enteredWeightKg)
+    }
     /// 0 = auto-estimate from age.
     @Published var hrMaxOverride: Int { didSet { d.set(hrMaxOverride, forKey: K.hrMax) } }
     /// Display zones (#113): automatic %HRmax bands, or five fixed BPM cutoffs saved together under one key. Only live
@@ -65,10 +88,6 @@ final class ProfileStore: ObservableObject {
     @Published var measuredVO2Method: String { didSet { d.set(measuredVO2Method, forKey: K.vo2Method) } }
     @Published var measuredVO2Date: Date { didSet { d.set(measuredVO2Date.timeIntervalSince1970, forKey: K.vo2Date) } }
 
-    /// The measured VO₂max as the model input, or nil when none is entered.
-    var measuredVO2Input: FunctionalAgeSnapshot.MeasuredVO2? {
-        measuredVO2.map { FunctionalAgeSnapshot.MeasuredVO2(value: $0, method: measuredVO2Method, testedAt: measuredVO2Date) }
-    }
 
     private let d: UserDefaults
     private enum K {

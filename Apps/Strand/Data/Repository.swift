@@ -469,11 +469,21 @@ final class Repository: ObservableObject {
                                         known: known)
     }
 
-    /// #49 functional-age inputs per day: one entry per source and day (NOOP rows from `estimates`, imported rows from
-    /// `official`), so `FunctionalAgeSnapshot` can pick one source per window and never mix them. Resting HR in bpm,
-    /// sleep in hours; missing fields stay missing.
-    func functionalAgeDays() -> [FunctionalAgeSnapshot.Day] {
-        FunctionalAgeSnapshot.days(computed: Array(estimates.values), imported: Array(official.values))
+    /// #115 Fitness Scale inputs per day (`FitnessScaleInputs.Day`): NOOP nightly resting HR and RMSSD from `estimates`
+    /// (imported rows never), and calibrated-band zone seconds from `complete` day-load records. Steps stay nil: the #114
+    /// spec defers them (no complete step days). Covers the 28-day window plus the 60-day HRV baseline before it.
+    func fitnessScaleDays(asOf: Date = Date()) async -> [FitnessScaleInputs.Day] {
+        let span = FitnessScaleInputs.windowDays + FitnessScaleInputs.hrvBaselineDays + 1
+        let from = Self.dayString(asOf.addingTimeInterval(-Double(span) * 86_400))
+        let to = Self.dayString(asOf)
+        let loads = Dictionary(await dayLoads(from: from, to: to).map { ($0.day, $0) }, uniquingKeysWith: { a, _ in a })
+        let days = Set(estimates.keys.filter { $0 >= from && $0 <= to }).union(loads.keys)
+        return days.sorted().map { day in
+            let m = estimates[day]
+            let zones = loads[day].flatMap { $0.status == .complete ? $0.summary?.zoneSeconds : nil }
+            return FitnessScaleInputs.Day(day: day, restingHR: m?.restingHr.map(Double.init), rmssd: m?.avgHrv,
+                                          calibratedZoneSeconds: zones)
+        }
     }
 
     func latestHRTimestamp() async -> Int? {

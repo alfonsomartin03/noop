@@ -117,3 +117,56 @@ final class FitnessScaleTests: XCTestCase {
         XCTAssertEqual(Set(folds.values), [0, 1])
     }
 }
+
+/// #115 result states on the #114 inputs (synthetic only). The score is always nil while unreleased.
+final class FitnessScaleResultTests: XCTestCase {
+    private let asOf = "2026-12-03"
+    private let adult = FitnessScaleInputs.Profile(ageYears: 34, sex: "female", heightCm: 170, weightKg: 65)
+    private func nights(_ n: Int, endingBefore: String = "2026-12-03", rhr: Double? = 55, rmssd: Double? = 60) -> [FitnessScaleInputs.Day] {
+        FitnessScaleInputs.labels(before: endingBefore, count: n)!.map { .init(day: $0, restingHR: rhr, rmssd: rmssd) }
+    }
+
+    func testAwaitingValidationNeverHasAScore() throws {
+        let r = try XCTUnwrap(FitnessScale.evaluate(days: nights(20), profile: adult, asOfDay: asOf))
+        XCTAssertEqual(r.state, .awaitingValidation)
+        XCTAssertNil(r.score)
+        XCTAssertFalse(FitnessScale.numericRelease)
+        XCTAssertEqual(r.windowStart, "2026-11-05"); XCTAssertEqual(r.windowEnd, "2026-12-02")
+        XCTAssertEqual(r.contributors.first { $0.feature == .restingHR }?.validDays, 20)
+        XCTAssertEqual(r.inputsVersion, FitnessScaleInputs.version)
+    }
+
+    func testCollectingIncompleteStaleUnsupported() throws {
+        XCTAssertEqual(FitnessScale.evaluate(days: nights(10), profile: adult, asOfDay: asOf)?.state, .collecting)
+        let noProfile = FitnessScaleInputs.Profile(ageYears: 34, sex: nil, heightCm: nil, weightKg: 65)
+        let inc = try XCTUnwrap(FitnessScale.evaluate(days: nights(20), profile: noProfile, asOfDay: asOf))
+        XCTAssertEqual(inc.state, .incomplete)
+        XCTAssertEqual(inc.missing, ["Sex: not entered", "Body size (BMI): not entered"])
+        // 20 nights ending 5 days before the as-of day.
+        let old = try XCTUnwrap(FitnessScale.evaluate(days: nights(20, endingBefore: "2026-11-29"), profile: adult, asOfDay: asOf))
+        XCTAssertEqual(old.state, .stale)
+        XCTAssertEqual(old.newestNight, "2026-11-28")
+        let teen = FitnessScaleInputs.Profile(ageYears: 16, sex: "male", heightCm: 175, weightKg: 60)
+        let u = try XCTUnwrap(FitnessScale.evaluate(days: nights(20), profile: teen, asOfDay: asOf))
+        XCTAssertEqual(u.state, .unsupported("Not available under 18"))
+        XCTAssertTrue(u.contributors.isEmpty)
+    }
+
+    func testDeterministicAndOnlyTouchedByItsInputs() {
+        let a = FitnessScale.evaluate(days: nights(20), profile: adult, asOfDay: asOf)
+        XCTAssertEqual(a, FitnessScale.evaluate(days: nights(20).reversed(), profile: adult, asOfDay: asOf))
+        // A late night after the as-of day changes nothing.
+        let late = nights(20) + [.init(day: "2026-12-03", restingHR: 90, rmssd: 10)]
+        XCTAssertEqual(a, FitnessScale.evaluate(days: late, profile: adult, asOfDay: asOf))
+    }
+
+    func testValueText() {
+        let c = { (f: FitnessScaleInputs.Feature, v: Double) in
+            FitnessScale.Contributor(feature: f, role: .candidate, value: v, validDays: 20, requiredDays: 14, reason: nil)
+        }
+        XCTAssertEqual(FitnessScale.valueText(c(.lnRMSSD, log(60))), "60 ms")
+        XCTAssertEqual(FitnessScale.valueText(c(.lnRMSSDvsBaseline, log(1.1))), "+10 %")
+        XCTAssertEqual(FitnessScale.valueText(c(.restingHR, 52.4)), "52 bpm")
+        XCTAssertEqual(FitnessScale.valueText(c(.sex, 0)), "Female")
+    }
+}
