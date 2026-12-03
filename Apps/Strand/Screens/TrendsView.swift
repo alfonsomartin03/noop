@@ -7,7 +7,7 @@ import Foundation
 //
 // The longitudinal view: one range control, the four numbers to read first, a hero recovery chart, a uniform grid of
 // HRV / Resting HR / Day Strain charts (all NoopMetrics.chartHeight tall), and the whole history as a recovery
-// YearHeatStrip. Shared pieces and window logic live in TrendSections.swift.
+// YearHeatStrip. Shared pieces and window logic live in TrendComponents.swift.
 
 // Trends: recovery hero chart, HRV/RHR/strain small multiples and a year heat strip.
 struct TrendsView: View {
