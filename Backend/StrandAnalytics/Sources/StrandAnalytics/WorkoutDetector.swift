@@ -284,6 +284,79 @@ public enum WorkoutDetector {
     /// (4) join long efforts split by a stop, (5) trim unsupported boundaries, (6) account every second, (7) require
     /// active time and coverage. `trimBoundaries: false` reproduces the untrimmed spans, for evaluation only.
     static func episodes(_ hr: [HRSample], support: SupportedHR, hrMax: Double, trimBoundaries: Bool = true) -> [Episode] {
+        pipeline(hr, support: support, hrMax: hrMax, trimBoundaries: trimBoundaries).compactMap(\.episode)
+    }
+
+    /// The stage that last moved a candidate's end (#112 diagnostics; see docs/WORKOUT_END_EVALUATION.md §7).
+    public enum EndStage: String, Sendable {
+        /// The end of one raw run: smoothed HR fell below the exit line (entry − `exitBelowFloorBPM`).
+        case rawRunExit = "raw-run-exit"
+        /// A later raw run within `hrOnlyBridgeS` was bridged on.
+        case bridge
+        /// A later long effort within `longBridgeS` was joined on.
+        case longJoin = "long-join"
+        /// `trimmedEdges` pulled the end in by at least one `edgeWindowS` window.
+        case edgeTrim = "edge-trim"
+    }
+
+    /// One candidate through the pipeline, accepted or not, with where its end came from.
+    public struct EndTrace: Equatable, Sendable {
+        /// Span after the long join, before the boundary trim.
+        public let joined: TimeSpan
+        /// Span after the boundary trim (nil when nothing supported remained).
+        public let final: TimeSpan?
+        public let accepted: Bool
+        public let endStage: EndStage
+        /// Entry and exit lines, bpm.
+        public let entryBPM: Double
+        public let exitBPM: Double
+        /// Median raw HR over the final span, and over its last minute.
+        public let medianBPM: Double?
+        public let lastMinuteMedianBPM: Double?
+        /// Descriptive only: end of the last whole minute whose median raw HR is at or above the span's median.
+        /// `final.end − lastEffortEnd` is the tail the end carries after that effort.
+        public let lastEffortEnd: Int?
+        public var tailS: Int? { final.flatMap { f in lastEffortEnd.map { f.end - $0 } } }
+    }
+
+    /// Diagnostics for every candidate (not only accepted ones). Same pipeline as `episodes`; changes nothing.
+    public static func endTraces(cleaned hr: [HRSample], support: SupportedHR, hrMax: Double) -> [EndTrace] {
+        let entry = hrMax * zone1Floor
+        return pipeline(hr, support: support, hrMax: hrMax, trimBoundaries: true).map { c in
+            let span = c.final
+            func median(_ a: Int, _ b: Int) -> Double? {
+                let v = hr.filter { $0.ts >= a && $0.ts < b }.map(\.bpm).sorted()
+                return v.isEmpty ? nil : Double(v[v.count / 2])
+            }
+            let med = span.flatMap { median($0.start, $0.end) }
+            var lastEffort: Int?
+            if let f = span, let m = med {
+                var t = f.end
+                while t - edgeWindowS >= f.start {
+                    if let w = median(t - edgeWindowS, t), w >= m { lastEffort = t; break }
+                    t -= edgeWindowS
+                }
+            }
+            // The trim always snaps the edge to the last sample above entry; only a whole window or more counts as trimming.
+            let stage: EndStage = (span.map { c.joined.end - $0.end >= edgeWindowS } ?? true) ? .edgeTrim
+                : c.longJoinedEnd ? .longJoin : c.bridgedEnd ? .bridge : .rawRunExit
+            return EndTrace(joined: c.joined, final: span, accepted: c.episode != nil, endStage: stage,
+                            entryBPM: entry, exitBPM: entry - exitBelowFloorBPM, medianBPM: med,
+                            lastMinuteMedianBPM: span.flatMap { median(max($0.start, $0.end - edgeWindowS), $0.end) },
+                            lastEffortEnd: lastEffort)
+        }
+    }
+
+    private struct Candidate {
+        let joined: TimeSpan
+        /// The end came from a run bridged on (step 2) or a long effort joined on (step 4).
+        let bridgedEnd: Bool
+        let longJoinedEnd: Bool
+        let final: TimeSpan?
+        let episode: Episode?
+    }
+
+    private static func pipeline(_ hr: [HRSample], support: SupportedHR, hrMax: Double, trimBoundaries: Bool) -> [Candidate] {
         guard hr.count > 1 else { return [] }
         let entry = hrMax * zone1Floor
         let exit = entry - exitBelowFloorBPM
@@ -300,37 +373,41 @@ public enum WorkoutDetector {
             }
         }
 
-        var bridged: [TimeSpan] = []
+        var bridged: [(span: TimeSpan, multi: Bool)] = []
         for r in raw {
-            if let l = bridged.last, r.start - l.end <= hrOnlyBridgeS, unknownBetween(l, r) <= maxUnknownBridgeS {
-                bridged[bridged.count - 1] = TimeSpan(l.start, r.end)
-            } else { bridged.append(r) }
+            if let l = bridged.last, r.start - l.span.end <= hrOnlyBridgeS, unknownBetween(l.span, r) <= maxUnknownBridgeS {
+                bridged[bridged.count - 1] = (TimeSpan(l.span.start, r.end), true)
+            } else { bridged.append((r, false)) }
         }
         // The trailing median lags the true edges by ~half its window, so clip each run to its first/last
         // raw sample above the exit threshold.
-        let trimmed = bridged.compactMap { r -> TimeSpan? in
+        let trimmed = bridged.compactMap { b -> (span: TimeSpan, multi: Bool)? in
+            let r = b.span
             let hot = hr.filter { $0.ts >= r.start && $0.ts < r.end && Double($0.bpm) > exit }
-            guard let a = hot.first?.ts, let b = hot.last?.ts else { return nil }
-            return TimeSpan(a, b + 1)
+            guard let a = hot.first?.ts, let e = hot.last?.ts else { return nil }
+            return (TimeSpan(a, e + 1), b.multi)
         }
         // Join long efforts split by a longer pause (one ride with a stop). Both sides must be substantial and the
         // pause observed; the join is cumulative, so a ride with several stops chains into one session.
-        var joined: [TimeSpan] = []
+        var joined: [(span: TimeSpan, bridgedEnd: Bool, longJoinedEnd: Bool)] = []
         for r in trimmed {
-            if let l = joined.last, r.start - l.end <= longBridgeS, unknownBetween(l, r) <= maxUnknownBridgeS,
-               Double(activeSeconds(l)) >= longEffortMin * 60.0, Double(activeSeconds(r)) >= longEffortMin * 60.0 {
-                joined[joined.count - 1] = TimeSpan(l.start, r.end)
-            } else { joined.append(r) }
+            if let l = joined.last, r.span.start - l.span.end <= longBridgeS, unknownBetween(l.span, r.span) <= maxUnknownBridgeS,
+               Double(activeSeconds(l.span)) >= longEffortMin * 60.0, Double(activeSeconds(r.span)) >= longEffortMin * 60.0 {
+                joined[joined.count - 1] = (TimeSpan(l.span.start, r.span.end), r.multi, true)
+            } else { joined.append((r.span, r.multi, false)) }
         }
-        return joined.compactMap { joinedSpan in
-            guard let s = trimBoundaries
-                ? trimmedEdges(joinedSpan, hr: hr, runs: raw, entry: entry, support: support) : joinedSpan else { return nil }
-            let observed = support.observedSeconds(in: s)
-            let active = activeSeconds(s)
-            guard Double(active) >= hrOnlyMinMin * 60.0,
-                  Double(observed) / Double(s.duration) >= minEpisodeCoverage else { return nil }
-            return Episode(start: s.start, end: s.end, activeS: active, pausedS: observed - active,
-                           unknownS: s.duration - observed)
+        return joined.map { j in
+            let s = trimBoundaries ? trimmedEdges(j.span, hr: hr, runs: raw, entry: entry, support: support) : j.span
+            var episode: Episode?
+            if let s {
+                let observed = support.observedSeconds(in: s)
+                let active = activeSeconds(s)
+                if Double(active) >= hrOnlyMinMin * 60.0, Double(observed) / Double(s.duration) >= minEpisodeCoverage {
+                    episode = Episode(start: s.start, end: s.end, activeS: active, pausedS: observed - active,
+                                      unknownS: s.duration - observed)
+                }
+            }
+            return Candidate(joined: j.span, bridgedEnd: j.bridgedEnd, longJoinedEnd: j.longJoinedEnd, final: s, episode: episode)
         }
     }
 

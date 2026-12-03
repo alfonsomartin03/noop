@@ -15,5 +15,10 @@ let package = Package(
             .product(name: "WhoopStore", package: "WhoopStore"),
             .product(name: "WhoopProtocol", package: "WhoopProtocol"),
         ]),
+        .executableTarget(name: "workout_end", dependencies: [
+            .product(name: "StrandAnalytics", package: "StrandAnalytics"),
+            .product(name: "WhoopStore", package: "WhoopStore"),
+            .product(name: "WhoopProtocol", package: "WhoopProtocol"),
+        ]),
     ]
 )
