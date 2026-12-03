@@ -11,9 +11,9 @@ Start with `git status --short`. Preserve unrelated work. Pick the row for the p
 ## System map
 
 - Mac composition lives in `Apps/Strand/Screens` (Today, Trends, Health). Feature views and domain reads live in `Apps/Strand/Features`. `Data/Repository.swift` coordinates store access, launch prewarming and refresh. Shared UI primitives live in `Apps/StrandDesign`.
-- Strap → `Apps/Strand/BLE` and `Collect` (both app targets) → `Backend/WhoopProtocol` → `Backend/WhoopStore`. Persist history and cursor before acknowledging. See [protocol](docs/PROTOCOL.md), [hardware evidence](docs/reverse-engineering/EVIDENCE_MATRIX.md) and [command safety](docs/reverse-engineering/SAFETY_MATRIX.md).
-- Imports use `Backend/StrandImport`. Backup/restore uses Mac `Data`. Add migrations to WhoopStore and preserve previously stored rows. Run tools on a SQLite backup copy.
-- The Mac runs `Backend/StrandAnalytics`. The phone collects in the foreground and displays static summaries. Mac `SummaryDetailBuilder` → WhoopStore summary revisions → `Apps/StrandSync` → `Apps/StrandPhone`. Preserve optional keys, missing values, Mac day labels and replay semantics. [Phone/archive contract](docs/sprints/PHONE_MAC_ARCHIVE.md)
+- Strap → `Apps/Strand/BLE` and `Collect` (both app targets) → `Backend/WhoopProtocol` → `Backend/WhoopStore`. Backfiller persists history and cursor before acknowledging. Check HistoryAckGateTests and RawHistoryArchiveTests for delivery changes. See [protocol](docs/PROTOCOL.md), [hardware evidence](docs/reverse-engineering/EVIDENCE_MATRIX.md) and [command safety](docs/reverse-engineering/SAFETY_MATRIX.md).
+- Imports use `Backend/StrandImport`. Backup/restore uses Mac `Data`. Run ImportCoordinatorTests for mapping and MigrationTests for new migrations. Preserve previously stored rows. Run tools on a SQLite backup copy.
+- The Mac runs `Backend/StrandAnalytics`. The phone collects in the foreground and displays static summaries. Mac `SummaryDetailBuilder` → WhoopStore summary revisions → `Apps/StrandSync` → `Apps/StrandPhone`. Check SummaryStoreTests and ScoreHistoryTests when changing optional keys, missing values or Mac day labels. Check PhoneOutboxTests for replay. [Phone/archive contract](docs/sprints/PHONE_MAC_ARCHIVE.md)
 - Sleep owns the sleep-goal target. `Apps/Strand/Alarm/AlarmController.swift` owns delivery. Test delivery with `AlarmControllerTests`. [Historical hardware limits and diagnostic switches](docs/archive/2026-12-03-runtime-reference.md)
 
 ## Verify the change
