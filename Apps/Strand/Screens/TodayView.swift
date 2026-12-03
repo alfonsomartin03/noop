@@ -43,6 +43,7 @@ struct TodayView: View {
                 ConnectionStrip()
                 SyncProgressStrip()
                 NextAlarmLink()
+                SleepScheduleStrip { open(.sleep) }
                 WeekStrip(activeDay: activeDay, byDay: byDay) { selectedDay = $0 }
                 if let detail {
                     detailPage(detail).transition(.opacity)
