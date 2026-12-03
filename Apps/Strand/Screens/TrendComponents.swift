@@ -505,11 +505,6 @@ enum SoftAxis {
     private static let font = Font.system(size: 11, weight: .medium, design: .rounded)
     private static let grid = StrokeStyle(lineWidth: 0.6, dash: [2, 4])
 
-    static func x(count: Int) -> some AxisContent {
-        AxisMarks(preset: .aligned, values: .automatic(desiredCount: count)) { _ in
-            AxisValueLabel().font(font).foregroundStyle(StrandPalette.textTertiary)
-        }
-    }
     /// Date axis matching `TrendChart`: "MMM 'yy" once the span reaches ~300 days (the automatic labels read
     /// "Dec 2025" here and "Dec '25" on the line charts beside it), else the automatic labels.
     @AxisContentBuilder
