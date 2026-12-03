@@ -45,10 +45,47 @@ ZoneTimeline.shared.refreshFromSystem()
 // --score: one incremental scoring pass, reporting what it recomputed. --hash: a digest of every derived result.
 // --fa-replay: #49 functional-age pace projection vs no change on impacts (aggregates only).
 // --sleepperf: NOOP sleep performance (and its asleep/need inputs) vs the imported WHOOP export, nights paired by sleep interval.
+// --fitness-inputs: #114 candidate-input coverage and week-to-week repeatability (aggregates only, no values).
 // Prints aggregates only; nothing is fitted, so every paired night is out-of-sample (issue #16).
 if let mode = args.dropFirst(5).first {
     let computed = rawId + "-noop"
-    if mode == "--fa-replay" {
+    if mode == "--fitness-inputs" {
+        let metrics = try await store.dailyMetrics(deviceId: computed, from: "0", to: "9")
+        let loads = Dictionary(try await store.loadRecords(deviceId: computed, from: "0", to: "9").compactMap(DayLoadRecord.init(row:))
+            .map { ($0.day, $0) }, uniquingKeysWith: { a, _ in a })
+        let until = try await store.latestHRSampleTs(deviceId: rawId)
+        var days: [FitnessScaleInputs.Day] = []
+        var completeStepDays = 0, stepDays = 0
+        for m in metrics {
+            var steps: Int?
+            if let r = ZoneTimeline.shared.dayRange(m.day), let until {
+                let rows = try await store.stepCounterSamples(deviceId: rawId, from: r.from - 86_400, to: r.to)
+                if rows.contains(where: { $0.ts >= r.from && $0.ts < r.to }) {
+                    stepDays += 1
+                    let hr = try await store.hrSamples(deviceId: rawId, from: r.from, to: r.to - 1, limit: 200_000)
+                    let known = StepCounterSample.knownRuns(hr.map(\.ts) + rows.map(\.ts).filter { $0 >= r.from && $0 < r.to })
+                    let w = StepCounterSample.window(rows, from: r.from, to: r.to, until: until + 1, known: known)
+                    if w.isComplete { steps = w.steps; completeStepDays += 1 }
+                }
+            }
+            let load = loads[m.day].flatMap { $0.status == .complete ? $0.summary?.zoneSeconds : nil }
+            days.append(.init(day: m.day, restingHR: m.restingHr.map(Double.init), rmssd: m.avgHrv,
+                              calibratedZoneSeconds: load, completeSteps: steps))
+        }
+        let profile = FitnessScaleInputs.Profile(ageYears: age, sex: nil, heightCm: nil, weightKg: nil)
+        let asOfs = days.map(\.day).sorted()
+        let snaps = asOfs.compactMap { FitnessScaleInputs.snapshot(days: days, profile: profile, asOfDay: $0) }
+        print("\(FitnessScaleInputs.version): \(days.count) NOOP days (\(asOfs.first ?? "-") … \(asOfs.last ?? "-")), \(snaps.count) as-of snapshots")
+        print("days with: resting HR \(days.filter { $0.restingHR != nil }.count), RMSSD \(days.filter { $0.rmssd != nil }.count), complete load \(days.filter { $0.calibratedZoneSeconds != nil }.count), step rows \(stepDays), complete step days \(completeStepDays)")
+        print("feature                 available  pairs  median|Δ7d|  p90|Δ7d|")
+        for r in FitnessScaleInputs.repeatability(snaps) where ![.age, .sex, .heightCm, .weightKg, .bmi].contains(r.feature) {
+            print(String(format: "%-22@ %8.0f%%  %5d  %11@  %8@", r.feature.rawValue, r.availability * 100, r.pairs,
+                         r.medianAbsChange.map { String(format: "%.3f", $0) } ?? "—", r.p90AbsChange.map { String(format: "%.3f", $0) } ?? "—"))
+        }
+        let reasons = Dictionary(grouping: snaps.flatMap(\.values).filter { $0.value == nil && $0.validDays != nil }, by: \.feature.rawValue)
+            .mapValues { Set($0.compactMap(\.reason)).count }
+        print("unavailable feature kinds:", reasons.keys.sorted())
+    } else if mode == "--fa-replay" {
         // #49 replay evaluation (design frozen in docs/HEALTH_MODELS.md): the pace's 6-month projection vs no change,
         // on impacts only. Prints aggregates only — never an age, an impact level or a date range of the person's data.
         let rows = FunctionalAgeSnapshot.days(
