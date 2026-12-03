@@ -13,7 +13,7 @@ Single LLM-maintained entry point: rules, current state, routing and file index.
 ## 1 · Snapshot
 
 - Refreshed **2026-12-03** (#107 bed/wake, #113 custom zones); previously **2026-11-20** (America/New_York), after the #25 close-out cleanup; v0.2.0 release 2026-11-27; **v1.0.0 Mac-only release 2026-11-27** (DMG, branch `release/1.0`). Planning links updated 2026-11-21; R18 + event-120 hold-outs recorded 2026-11-26.
-- **NOOP**: local-only macOS companion for WHOOP 4.0/5.0 straps. Internal target/scheme/package prefix **Strand**; bundle `com.noopapp.noop`, product `NOOP.app`, v1.2.0 (5) on `main`. GitHub distributes the universal Mac DMG. The same source builds the iPhone companion through Xcode. `release/1.0` retains the v1.0.0 (3) Mac-only maintenance line. v0.2.0 (2) was the first pre-release.
+- **NOOP**: local-only macOS companion for WHOOP 4.0/5.0 straps. Internal target/scheme/package prefix **Strand**; bundle `com.noopapp.noop`, product `NOOP.app`, v1.3.0 (6) on `main` (released 2026-12-03). GitHub distributes the universal Mac DMG. The same source builds the iPhone companion through Xcode. `release/1.0` retains the v1.0.0 (3) Mac-only maintenance line. v0.2.0 (2) was the first pre-release.
 - 437 first-party files (tracked + non-ignored untracked, excluding this file). Size hotspots: `BLEManager.swift` ~2.0k lines, `SleepStager.swift` ~1.3k, `OnboardingWizard.swift` ~1.1k, `TrendSections.swift` ~0.9k — search, don't read whole.
 - Test methods (counts in files; pass results are in §8): WhoopProtocol 196, WhoopStore 141, StrandAnalytics 573, StrandImport 14, StrandSync 49, StrandDesign 40 (2 snapshot tests need `STRAND_SNAPSHOT_DIR`), hosted StrandTests 140 (8 env-gated renders: `NOOP_RENDER_TRENDS/OVERVIEW/HEALTH/SETTINGS/ACTIVITY=1`), Python whoop_re + reverse_engineer.
 - Strap research (#25 and #38–#48) is **closed**; outcomes + passive backlog in `docs/reverse-engineering/EVIDENCE_MATRIX.md` §8. Open: #120 workout-end detector fix (waiting on labels). #49 closed as superseded by the Fitness Scale (#114/#115).
@@ -128,7 +128,7 @@ Packages (Swift tools 5.9; declare macOS 13 / iOS 17; initial five verified on i
 
 ## 5 · Build, configuration, runtime switches
 
-- v1.2.0 build 5 sets both app versions in `project.yml`. Sleep need v3 uses the existing profile and stored session load; no runtime switch.
+- v1.3.0 build 6 sets both app versions in `project.yml`. Sleep need v3 uses the existing profile and stored session load; no runtime switch.
 
 - Sync: Mac entitlement `com.apple.security.network.server` (listener only while the user turns it on); phone `NSLocalNetworkUsageDescription`; Keychain service `com.noopapp.noop.sync` (fixture launches use `…sync.fixture`).
 - `StrandPhone` (iOS 17, `com.noopapp.noop.phone`) uses Bluetooth and local-network usage descriptions and stores its outbox at `OpenWhoop/whoop.sqlite` in its own container. See BUILD.md for development signing and installation.
@@ -271,6 +271,8 @@ Format: `file` — purpose. Tests list `Suite(methods)`.
 
 What is established, and how (older per-change rows are in git history and the merged PRs):
 
+- **2026-12-03 v1.3.0 (6):** universal Release (arm64 + x86_64) built from the version-bump branch, signed Apple Development (`codesign --verify --deep --strict` OK), diagnostic/fixture strings absent; `make_dmg.sh` image verified (`hdiutil verify`), mounted: `NOOP.app` + `Applications` link, version 1.3.0; Gatekeeper `spctl` rejects (not notarized, expected). Suites at release: StrandAnalytics 573, hosted 140 (8 env skips), StrandPhone simulator build (all from the merged feature PRs; the bump changes only versions). NOT done: the Release app launched against the strap.
+
 - **2026-12-03 #115 Fitness Scale on Health:** PASS StrandAnalytics 573 (+4 `FitnessScaleResultTests`: awaiting validation never scores, collecting / incomplete / stale / unsupported, deterministic and late-day-proof, value text), hosted 140 (8 env skips; +4 `FitnessScaleHealthTests`; −2 functional-age app tests removed with the hero), StrandPhone simulator build. Renders (`NOOP_RENDER_HEALTH=1`) looked at: awaiting 1180 light, incomplete 420 light, stale 760 dark. Debug app on a SQLite-backup copy, Health at 1180 light: incomplete — sex not entered (default never saved), age 23.0, BMI 25.0, RHR 53 bpm / 28 nights, HRV 42 ms, vigorous 27 min/day / 28 days, HRV-vs-baseline 14 of 20. Copy deleted. NOT done: VoiceOver, Settings hint for never-entered profile fields, any score (gated by #114).
 
 - **2026-12-03 #114 fitness scale spec:** PASS StrandAnalytics 569 (+10 `FitnessScaleTests`: as-of window never reads the as-of day, sparse = missing, calibrated Zone 3+ minutes, HRV vs causal baseline, profile fallbacks/BMI/sex strata, repeatability, one pair per person within 30 days, release gate incl. insufficient references and subgroup excess, added-input rule, person folds). SQLite-backup copy (`--fitness-inputs`, 46 days): RHR/RMSSD/complete load on 43 days, 0 complete step days of 17 with rows; availability 63 % (first 28 days), HRV-vs-baseline 0 %; week-to-week median |Δ| RHR 0.5 bpm, lnRMSSD 0.026, vigorous 9.9 min/day. Copy deleted. Numeric release withheld: 0 CPET references. NOT done: any reference data, any fit, #115 UI.
@@ -365,6 +367,7 @@ git ls-files --cached --others --exclude-standard | grep -v -e '^AGENTS.md$' -e 
 
 | Date | Change | Checks / remaining |
 | --- | --- | --- |
+| 2026-12-03 | v1.3.0 (6): Tonight card (bed/wake + alarm), custom HR zones, Fitness Scale on Health (no score), alarm re-ring fix; GitHub release with universal DMG. | Release build + DMG verified (see §8). |
 | 2026-12-03 | #115 Fitness Scale replaces the functional-age hero on Health: states, contributors, coverage, window; no number (gated). Profile entered-value metadata. | Analytics 573 + hosted 140 pass; seen on a DB copy. |
 | 2026-12-03 | #114 fitness scale: frozen spec + validation report, versioned inputs, release gate harness, archive coverage check. Numeric release withheld (no CPET references). | Analytics 569 pass. |
 | 2026-12-03 | #112 workout-end evaluation: frozen protocol, scoring harness, per-stage end traces, blind label sheet tool. Detector unchanged. | Analytics 559 pass; waiting on labels. |
@@ -372,4 +375,3 @@ git ls-files --cached --others --exclude-standard | grep -v -e '^AGENTS.md$' -e 
 | 2026-12-03 | Recommended bedtime and wake time on the Overview (#107, `sleep-schedule-v1`): alarm or usual wake anchor, bedtime from tonight's target, ≤ 60 min earlier per night for regularity. | Analytics + hosted pass; seen in the app on a DB copy. |
 | 2026-12-02 | Alarm fix: replayed strap dismissals finish the occurrence; no Mac buzz on top of the strap's stored alarm after a disconnect; no blind follow-up buzzes. | Hosted 131 pass; no hardware morning yet. |
 | 2026-12-01 | Simpler sleep screens: backlog graph only in Trends ▸ Sleep, tappable debt card elsewhere, sentences and repeated charts removed. | Hosted 127 pass; seen in the app on a DB copy. v1.2.0 build 5, signed universal Release built. |
-| 2026-12-01 | Sleep need v3 (#107): exertion from measured load, larger catch-up from 5 nights, separate parts, remaining debt, sleep-debt graph; "usual" label for the performance denominator; sleep-goal alarms use the target. | All suites pass; held-out vs WHOOP need only. |
