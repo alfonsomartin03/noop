@@ -19,6 +19,8 @@ struct ScreenScaffold<Content: View>: View {
     var subtitle: String? = nil
     /// Gap between the heading and the content, and between top-level sections.
     var spacing: CGFloat = NoopMetrics.sectionGap
+    /// A section id to bring into view once the page has loaded (a link that lands on part of a page).
+    var anchor: String? = nil
     @ViewBuilder var content: () -> Content
     @Environment(\.screenEmbedded) private var embedded
 
@@ -48,12 +50,13 @@ struct ScreenScaffold<Content: View>: View {
                 .frame(maxWidth: NoopMetrics.contentMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
-            .task {
-                // Fixture only (`-noop.fixture.scrollTo <id>`): bring a section into view for screenshots, once the
-                // page has loaded its data.
-                guard let id = LaunchMode.fixtureScrollTo else { return }
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                proxy.scrollTo(id, anchor: .top)
+            .task(id: anchor) {
+                // A link's anchor (or, fixture only, `-noop.fixture.scrollTo <id>`): bring that section into view once the
+                // page has loaded its data. Under Reduce Motion it jumps.
+                guard let id = anchor ?? LaunchMode.fixtureScrollTo else { return }
+                try? await Task.sleep(nanoseconds: anchor == nil ? 1_500_000_000 : 350_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(StrandMotion.respecting(.easeInOut(duration: 0.3))) { proxy.scrollTo(id, anchor: .top) }
             }
         }
         .background(StrandPalette.surfaceBase)

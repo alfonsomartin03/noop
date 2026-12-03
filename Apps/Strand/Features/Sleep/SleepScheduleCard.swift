@@ -2,11 +2,12 @@ import SwiftUI
 import StrandDesign
 import StrandAnalytics
 
-/// Overview "Tonight" card: the recommended bedtime and wake time (`SleepSchedule`) above the next alarm, one section for
-/// tonight's sleep. The times open Sleep detail; the alarm row opens Alarms. Numbers and short labels only.
+/// "Tonight" card (Today and Sleep ▸ Tonight): the recommended bedtime and wake time (`SleepSchedule`) above the next
+/// alarm. On Today the times open Sleep at Tonight; the alarm row opens the alarm manager. Numbers and short labels only.
 struct TonightSleepCard: View {
     @EnvironmentObject var model: AppModel
-    var openSleep: () -> Void = {}
+    /// Opens the Sleep page at its Tonight section; nil on the Sleep page itself (the times are then not a link).
+    var openSleep: (() -> Void)? = nil
     var body: some View { TonightSleepCardSource(alarms: model.alarms, openSleep: openSleep) }
 }
 
@@ -15,7 +16,7 @@ private struct TonightSleepCardSource: View {
     @EnvironmentObject var repo: Repository
     @EnvironmentObject var profile: ProfileStore
     @Environment(\.navigate) private var navigate
-    let openSleep: () -> Void
+    let openSleep: (() -> Void)?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -31,28 +32,34 @@ private struct TonightSleepCardSource: View {
 struct TonightSleepCardContent: View {
     let recommendation: SleepSchedule.Recommendation?
     let alarm: Date?
-    var openSleep: () -> Void = {}
+    var openSleep: (() -> Void)? = nil
     var openAlarms: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let r = recommendation {
-                Button(action: openSleep) { schedule(r) }
-                    .buttonStyle(.plain)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(spoken(r))
-                    .accessibilityHint("Opens sleep detail")
+                if let openSleep {
+                    Button(action: openSleep) { schedule(r, link: true) }
+                        .buttonStyle(.plain)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(spoken(r))
+                        .accessibilityHint("Opens Sleep at Tonight")
+                } else {
+                    schedule(r, link: false)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(spoken(r))
+                }
                 Rectangle().fill(StrandPalette.hairline).frame(height: 1).padding(.horizontal, 14)
             }
             Button(action: openAlarms) { alarmRow }
                 .buttonStyle(.plain)
-                .accessibilityHint("Opens Alarms")
+                .accessibilityHint("Opens the alarm manager")
         }
         .strandSurface(cornerRadius: 16)
         .id("tonight-sleep")
     }
 
-    private func schedule(_ r: SleepSchedule.Recommendation) -> some View {
+    private func schedule(_ r: SleepSchedule.Recommendation, link: Bool) -> some View {
         HStack(spacing: 14) {
             icon("bed.double.fill", StrandPalette.sleepNeedBase)
             time("Bed", r.bedMin, symbol: "moon.fill")
@@ -65,7 +72,7 @@ struct TonightSleepCardContent: View {
                     .font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(StrandPalette.textSecondary)
             }
             .monospacedDigit()
-            chevron
+            if link { chevron }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .contentShape(Rectangle())

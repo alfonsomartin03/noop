@@ -12,7 +12,8 @@ struct StrainDetailView: View {
     let day: DailyMetric?
     let dayKey: String
     let days: [DailyMetric]
-    let back: () -> Void
+    /// Opens Settings at the heart-rate zone editor.
+    var openZoneSettings: (() -> Void)? = nil
 
     @State private var cached: DayHRStats?
     @State private var workouts: [WorkoutRow] = []
@@ -35,7 +36,6 @@ struct StrainDetailView: View {
         let v = day?.strain
         let tint = v.map { StrandPalette.strainColor($0) } ?? StrandPalette.scoreMissing
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-            DetailHeader(title: "Strain", tint: tint, back: back)
             HeroCard {
                 ProgressRing(fraction: (v ?? 0) / 21, tint: tint, lineWidth: 16) {
                     VStack(spacing: 0) {
@@ -186,6 +186,17 @@ struct StrainDetailView: View {
                 Text(summary == nil ? "Shown once this day is scored"
                      : profile.zoneScheme.isCustom ? "Custom zones" : "Max HR \(Int(zones.maxHR.rounded())) bpm")
                     .font(.system(size: 12)).foregroundStyle(StrandPalette.textTertiary)
+                if let openZoneSettings {
+                    Button(action: openZoneSettings) { Label("Zone settings", systemImage: "slider.horizontal.3") }
+                        .buttonStyle(.strandSecondary)
+                        .help("Open Settings ▸ Heart-rate zones")
+                        .accessibilityHint("Opens the heart-rate zone editor in Settings")
+                }
+            }
+            if profile.zoneScheme.isCustom {
+                // Custom cutoffs re-colour this split only; the score itself keeps the calibrated max-HR bands (#113).
+                Text("Display zones only · strain uses max-HR bands")
+                    .font(StrandFont.caption).foregroundStyle(StrandPalette.textTertiary)
             }
             if let summary, let split = displayZoneSeconds {
                 ZoneSpectrum((0...5).map { z in

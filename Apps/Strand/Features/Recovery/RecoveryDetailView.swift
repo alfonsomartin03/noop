@@ -23,7 +23,8 @@ struct RecoveryDetailView: View {
     let day: DailyMetric?
     let days: [DailyMetric]
     let official: Bool
-    let back: () -> Void
+    /// Opens the night this score was measured on in Sleep (the same day key: a night belongs to the day it ends).
+    var openSleep: (() -> Void)? = nil
 
     @State private var maxHRV: Repository.NightlyMaxHRVResult?
     /// The night `maxHRV` belongs to: a refresh of the same night keeps the shown value until the new one arrives.
@@ -51,7 +52,6 @@ struct RecoveryDetailView: View {
         let tint = score.map { StrandPalette.recoveryColor($0) } ?? StrandPalette.textTertiary
         let key = d?.day ?? ""
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-            DetailHeader(title: "Recovery", tint: tint, back: back)
             HeroCard {
                 ProgressRing(fraction: (score ?? 0) / 100, tint: tint, lineWidth: 16) {
                     VStack(spacing: 0) {
@@ -99,9 +99,19 @@ struct RecoveryDetailView: View {
                          caption: temp == nil ? (d?.skinTempDevC == nil ? "Not reported for this night" : "Unavailable: source of this value is unknown")
                              : temp!.source == .imported ? "Wrist temperature (WHOOP import)" : "Change from your baseline (NOOP)",
                          tint: StrandPalette.metricAmber, spark: spark(temp))
-                DetailTile(title: "Sleep", value: d?.totalSleepMin.map { DayMath.hm($0) },
+                let sleepTile = DetailTile(title: "Sleep", value: d?.totalSleepMin.map { DayMath.hm($0) },
                          caption: d?.efficiency.map { String(format: "%.0f%% efficiency", $0) } ?? "No sleep recorded",
-                         tint: StrandPalette.sleepLight, spark: DayMath.series(days, upTo: key) { $0.totalSleepMin })
+                         tint: StrandPalette.sleepLight, spark: DayMath.series(days, upTo: key) { $0.totalSleepMin },
+                         details: openSleep == nil || d?.totalSleepMin == nil ? [] : ["Night detail ›"])
+                if let openSleep, d?.totalSleepMin != nil {
+                    Button(action: openSleep) { sleepTile.contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .help("Open this night in Sleep")
+                        .accessibilityHint("Opens this night in Sleep")
+                        .id("recovery-sleep-link")
+                } else {
+                    sleepTile
+                }
             }
         }
         // Re-run when the night, the stored data (late sync, rescoring, corrected sleep) or the shown source changes.

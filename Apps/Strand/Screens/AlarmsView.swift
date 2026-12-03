@@ -2,7 +2,8 @@ import SwiftUI
 import StrandAnalytics
 import StrandDesign
 
-/// The Alarms tab: the next wake-up, how it will reach you, and every alarm with its switch. Only verified
+/// The alarm manager, one sheet opened from Today's and Sleep's Tonight card: the next wake-up, how it will reach you,
+/// every alarm with its switch and editor, and per-occurrence history. Only verified
 /// capabilities are offered — there is no vibration-pattern picker because no pattern is verified on WHOOP 5.0.
 struct AlarmsView: View {
     @EnvironmentObject var model: AppModel
@@ -224,44 +225,6 @@ private struct AlarmsContent: View {
         if d.count == 7 { return "Every day" }
         let names = Calendar.current.shortWeekdaySymbols
         return d.sorted().map { names[$0 - 1] }.joined(separator: " ")
-    }
-}
-
-/// A one-line pointer to the Alarms tab: the next alarm, or a prompt to set one. For Overview and the Sleep screen.
-struct NextAlarmLink: View {
-    @EnvironmentObject var model: AppModel
-    var body: some View { NextAlarmLinkContent(alarms: model.alarms) }
-}
-
-private struct NextAlarmLinkContent: View {
-    @ObservedObject var alarms: AlarmController
-    @Environment(\.navigate) private var navigate
-
-    var body: some View {
-        Button { navigate(.alarms) } label: {
-            HStack(spacing: 10) {
-                Image(systemName: alarms.next == nil ? "alarm" : "alarm.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(StrandPalette.ink(StrandPalette.lavender))
-                    .frame(width: 28, height: 28)
-                    .background(StrandPalette.lavender.opacity(0.16), in: Circle())
-                if let n = alarms.next {
-                    Text("Alarm \(n.deadline.formatted(.dateTime.weekday(.abbreviated).hour().minute()))")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(StrandPalette.textPrimary)
-                } else {
-                    Text("No alarm set").font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(StrandPalette.textPrimary)
-                }
-                Spacer()
-                Text(alarms.next == nil ? "Set an alarm" : "Manage")
-                    .font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(StrandPalette.accentInk)
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(StrandPalette.textTertiary)
-            }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .contentShape(Rectangle())
-            .strandSurface(cornerRadius: 16)
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Opens Alarms")
     }
 }
 

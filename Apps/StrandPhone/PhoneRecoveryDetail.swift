@@ -26,11 +26,24 @@ extension PhoneDetailView {
                 .frame(maxWidth: .infinity)
             }
             card("Vitals", note: "Compared with your average over the previous 30 days.") {
-                compareRow("Heart-rate variability", "avgHrv", unit: "ms", digits: 0, higherIsBetter: true)
+                compareRow("Heart rate variability", "avgHrv", unit: "ms", digits: 0, higherIsBetter: true)
                 compareRow("Resting heart rate", "restingHr", unit: "bpm", digits: 0, higherIsBetter: false)
                 compareRow("Respiratory rate", "respRateBpm", unit: "rpm", digits: 1, higherIsBetter: nil)
                 compareRow("Blood oxygen", "spo2Pct", unit: "%", digits: 1, higherIsBetter: nil)
                 row("Skin temperature", v["skinTempDevC"].map { String(format: "%+.1f °C vs your baseline", $0) })
+            }
+            // The night this score was measured on (same day label), pushed with Back to Recovery, as on the Mac.
+            card("Sleep") {
+                NavigationLink(value: PhoneDetailKind.sleep) {
+                    HStack(spacing: 8) {
+                        row("Asleep", v["totalSleepMin"].map(PhoneHomeView.hm))
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(StrandPalette.textTertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens this night's sleep")
             }
         }
     }

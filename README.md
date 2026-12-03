@@ -6,15 +6,17 @@ The app is named **NOOP**. `Strand` remains the internal app target, Xcode schem
 
 ## What is in the app
 
-- **Overview** — week strip; recovery, sleep and strain detail; sleep target and estimated seven-night debt; heart-rate day card with activation timeline and coverage; optional morning/evening check-ins; sync and processing status.
-- **Trends** — Scores, Sleep, Vitals, Activity and Highlights (records and streaks), with completed-period comparisons. Workout details support activity labels, perceived effort and strength sets.
-- **Health** — experimental functional age and pace, VO₂max estimate, personal-range health monitor, heart-rate activation timeline (not a stress score).
-- **Alarms** — strap alarms with an optional experimental smart-wake window and per-occurrence history.
-- **Settings** — General (strap, Bluetooth, battery alerts, profile, research capture, check-ins); Data (WHOOP ZIP/folder import, comparison with imported scores, backup/restore); Advanced (recovery diagnostics, data explorer, live strap).
+- **Today** — status and sync, tonight's bed/wake plan with the next alarm, week strip, Recovery, Sleep and Strain cards for the picked day, heart-rate day card with activation timeline and coverage, optional check-ins, and links to Health, Scores and Highlights.
+- **Recovery** — the day's score, HRV, nightly maximum HRV, resting HR, respiratory rate, SpO₂ and skin temperature with baselines and source, vitals against personal ranges as of that day, a link to that night's sleep; Trends for vitals history.
+- **Sleep** — the night's duration, stages, timeline, efficiency, consistency and performance against its target; a dated Tonight section (target, estimated seven-night debt, bed/wake recommendation, next alarm); session corrections; Trends.
+- **Strain** — the day's load with its coverage, zone time (custom display zones or the calibrated bands, with a link to zone settings), active time, energy, steps, walking/running, workouts; Trends; Workouts (every session, labels, effort, strength sets).
+- **Health**, **Scores** and **Highlights** (opened from Today) — Fitness Scale (no number until validated), VO₂max estimate, health monitor, activation timeline (not a stress score); scores side by side over time; records and streaks.
+- **Alarms** (from Today or Sleep ▸ Tonight) — strap alarms with an optional experimental smart-wake window and per-occurrence history.
+- **Settings** (gear, ⌘,) — General (strap, Bluetooth, battery alerts, profile, heart-rate zones, research capture, check-ins); Data (WHOOP ZIP/folder import, comparison with imported scores, backup/restore); Advanced (recovery diagnostics, data explorer, live strap).
 - **Bluetooth collection** — WHOOP 4.0/5.0 protocol paths, live readings, battery status, and historical downloads. Support varies by hardware, firmware, and verified protocol capability; see the [protocol evidence](docs/reverse-engineering/README.md).
 - **Menu-bar companion** and first-run pairing/onboarding.
 
-Primary navigation is a floating pill with Overview, Trends, Health, Alarms and Settings (⌘1–⌘5). See [architecture](docs/ARCHITECTURE.md).
+Primary navigation is a floating pill with Today, Recovery, Sleep and Strain (⌘1–⌘4); Settings sits behind the gear (⌘,) and links return with Back (⌘[). See [architecture](docs/ARCHITECTURE.md).
 
 For a plain-language overview of completed work, hardware evidence, and open research, see [project progress](docs/PROJECT_PROGRESS.md).
 

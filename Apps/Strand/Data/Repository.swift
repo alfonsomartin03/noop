@@ -44,6 +44,8 @@ final class Repository: ObservableObject {
 
     /// The most recent day with data (treated as "today" for the dashboard hero).
     var today: DailyMetric? { days.last }
+    /// The merged metrics of one day (yyyy-MM-dd), nil when nothing is stored for it.
+    func metric(_ day: String) -> DailyMetric? { days.last { $0.day == day } }
     /// The trailing 7 days (for the week strip), oldest→newest.
     var week: [DailyMetric] { Array(days.suffix(7)) }
 

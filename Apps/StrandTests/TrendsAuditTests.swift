@@ -331,9 +331,8 @@ final class TrendsRenderTests: XCTestCase {
         if let long = workouts.first(where: { $0.sport.count > 40 && $0.source == "whoop" }) {   // NOOP-detected rows carry no sport
             try await render("nested-workout-detail-long-label", WorkoutDetailView(workout: long), repo: r, width: 760, height: 1600)
         }
-        // Sleep ▸ Last night (`SleepView`) embeds `SleepSessionsCard`, which needs the full `AppModel` (BLE + store); it is
-        // checked in the fixture app (`NOOP_FIXTURE_STORE`), not here.
-        try await render("nested-vitals-live", HealthView().environmentObject(LiveHeartRate()).environmentObject(LiveState()), repo: r, height: 1800)
+        // Sleep ▸ Day embeds `SleepSessionsCard`, which needs the full `AppModel` (BLE + store); it is checked in the
+        // fixture app (`NOOP_FIXTURE_STORE`), not here.
         try await render("nested-recent-cycles", ScrollView { RecentCyclesCard().padding() }, repo: r, width: 760, height: 900)
         try await render("nested-highlights-supporting-day",
                          SupportingDaySheet(item: SupportingDay(day: full[full.count - 3].day, source: .whoop, title: "Peak recovery")),

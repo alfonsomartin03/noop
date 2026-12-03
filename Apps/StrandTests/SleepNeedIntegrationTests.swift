@@ -117,14 +117,4 @@ final class SleepNeedIntegrationTests: XCTestCase {
         XCTAssertEqual(SleepDebtGraph.hourTicks(0), [0, 60])
         XCTAssertEqual(SleepDebtGraph.hourTicks(291), [0, 120, 240, 360])
     }
-
-    /// The debt card lands on the graph: Trends ▸ Sleep ▸ Trends, whatever was open there before.
-    func testDebtCardOpensTheSleepTrends() throws {
-        let d = try XCTUnwrap(UserDefaults(suiteName: "noop.tests.sleepDebt"))
-        defer { d.removePersistentDomain(forName: "noop.tests.sleepDebt") }
-        d.set("Vitals", forKey: "noop.trends.segment"); d.set(true, forKey: "noop.trends.sleep.detail")
-        SleepDebtCard.showTrends(d)
-        XCTAssertEqual(d.string(forKey: "noop.trends.segment"), TrendsHub.Seg.sleep.rawValue)
-        XCTAssertFalse(d.bool(forKey: "noop.trends.sleep.detail"))
-    }
 }

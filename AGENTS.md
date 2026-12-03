@@ -6,11 +6,12 @@ Start with `git status --short`. Preserve unrelated work. Pick the row for the p
 | --- | --- | --- |
 | HRV source label, recovery baseline or score | `RecoveryDetailView.hrvCaption`, `Repository.fieldReading`, `RecoveryScorer` | `FieldProvenanceTests` · [Recovery](docs/owners/Recovery.md) |
 | Sleep detail copy, tonight’s target or wake time | `SleepDetailView`, `SleepTargetCard`, `SleepNeed.estimate`, `SleepSchedule.recommend` | `SleepNeedTests` · [Sleep](docs/owners/Sleep.md) |
+| Navigation, links, Back, shortcuts, selected day | `AppRouter`, `RootView`, `DomainPage` | `NavigationTests` · [Architecture](docs/ARCHITECTURE.md) |
 | Custom zones, steps, walking, workout load | `StrainDetailView.zoneCard`, `ActivityCoverage`, `HRZoneScheme` | `CustomZonesTests` · [Strain](docs/owners/Strain.md) |
 
 ## System map
 
-- Mac composition lives in `Apps/Strand/Screens` (Today, Trends, Health). Feature views and domain reads live in `Apps/Strand/Features`. `Data/Repository.swift` coordinates store access, launch prewarming and refresh. Shared UI primitives live in `Apps/StrandDesign`.
+- Mac composition lives in `Apps/Strand/Screens`: Today, the Recovery / Sleep / Strain pages (`DomainPages`), Health, Scores, Highlights, Settings. `App/AppRouter.swift` owns the selected day, Back history, ⌘1–4 / ⌘, / ⌘[ and the alarm and live sheets; check `NavigationTests` when changing a link. Feature views and domain reads live in `Apps/Strand/Features`. `Data/Repository.swift` coordinates store access, launch prewarming and refresh. Shared UI primitives live in `Apps/StrandDesign`.
 - Strap → `Apps/Strand/BLE` and `Collect` (both app targets) → `Backend/WhoopProtocol` → `Backend/WhoopStore`. Backfiller persists history and cursor before acknowledging. Check HistoryAckGateTests and RawHistoryArchiveTests for delivery changes. See [protocol](docs/PROTOCOL.md), [hardware evidence](docs/reverse-engineering/EVIDENCE_MATRIX.md) and [command safety](docs/reverse-engineering/SAFETY_MATRIX.md).
 - Imports use `Backend/StrandImport`. Backup/restore uses Mac `Data`. Run ImportCoordinatorTests for mapping and MigrationTests for new migrations. Preserve previously stored rows. Run tools on a SQLite backup copy.
 - The Mac runs `Backend/StrandAnalytics`. The phone collects in the foreground and displays static summaries. Mac `SummaryDetailBuilder` → WhoopStore summary revisions → `Apps/StrandSync` → `Apps/StrandPhone`. Check SummaryStoreTests and ScoreHistoryTests when changing optional keys, missing values or Mac day labels. Check PhoneOutboxTests for replay. [Phone/archive contract](docs/sprints/PHONE_MAC_ARCHIVE.md)

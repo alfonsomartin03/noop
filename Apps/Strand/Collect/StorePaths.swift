@@ -54,9 +54,9 @@ enum LaunchMode {
     static var fixtureAlarmDetail: Bool { fixtureStore != nil && UserDefaults.standard.bool(forKey: "noop.fixture.alarmDetail") }
     static var fixtureAlarmHistory: Bool { fixtureStore != nil && UserDefaults.standard.bool(forKey: "noop.fixture.alarmHistory") }
     #if os(macOS)
-    /// Fixture only: `-noop.fixture.detail strain|sleep|recovery` opens that Overview detail page on launch, and
+    /// Fixture only: `-noop.fixture.detail strain|sleep|recovery` opens that domain page on launch, and
     /// `-noop.fixture.day yyyy-MM-dd` picks the day (default: newest with data), for visual checks (#86).
-    static var fixtureDetail: TodayDetail? {
+    static var fixtureDetail: Domain? {
         switch fixtureStore == nil ? nil : UserDefaults.standard.string(forKey: "noop.fixture.detail") {
         case "strain": return .strain
         case "sleep": return .sleep
@@ -75,5 +75,7 @@ enum LaunchMode {
     }
     /// Fixture only: `-noop.fixture.appearance dark|light` forces the app's appearance (system setting otherwise).
     static var fixtureAppearance: String? { fixtureStore == nil ? nil : UserDefaults.standard.string(forKey: "noop.fixture.appearance") }
+    /// Fixture only: `-noop.fixture.mode day|trends|workouts` picks the domain page's view.
+    static var fixtureMode: String? { fixtureStore == nil ? nil : UserDefaults.standard.string(forKey: "noop.fixture.mode") }
     static var fixtureDay: String? { fixtureStore == nil ? nil : UserDefaults.standard.string(forKey: "noop.fixture.day") }
 }

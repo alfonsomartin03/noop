@@ -5,21 +5,18 @@ import WhoopStore
 import WhoopProtocol
 import Foundation
 
-// MARK: - Today — the home dashboard
+// MARK: - Today — the daily overview
 //
-// A week strip plus four squares: Recovery, Sleep, Strain and live Heart rate. Each square shows the basics for the
-// picked day; tapping Recovery, Sleep or Strain opens its full breakdown in place.
+// Status, tonight's plan, the week strip, then Recovery, Sleep and Strain for the picked day (each card opens its own
+// page on that day), the day's heart rate, check-ins and the cross-domain pages (Health, Scores, Highlights). Only the
+// picked day is read here; domain history loads when its page asks for it.
 
-// Home dashboard: week strip, then the four squares; a tapped square swaps in its detail page under the same strip.
 struct TodayView: View {
     @EnvironmentObject var repo: Repository
     @EnvironmentObject var profile: ProfileStore
+    @EnvironmentObject var router: AppRouter
     @Environment(\.navigate) private var navigate
 
-    /// Day picked in the calendar strip (yyyy-MM-dd); nil follows the newest day with data.
-    @State private var selectedDay: String? = LaunchMode.fixtureDay
-    /// Which square is open, or nil for the dashboard.
-    @State private var detail: TodayDetail? = LaunchMode.fixtureDetail
     /// The picked day's strap heart-rate samples, summarised once per load.
     @State private var dayStats: DayHRStats?
     @State private var offWrist: [WristWear.OffInterval] = []
@@ -31,34 +28,30 @@ struct TodayView: View {
     private var byDay: [String: DailyMetric] {
         Dictionary(repo.days.map { ($0.day, $0) }, uniquingKeysWith: { _, b in b })
     }
-    private var activeDay: String { selectedDay ?? repo.today?.day ?? Repository.dayString(Date()) }
+    private var activeDay: String { router.activeDay(newest: repo.today?.day) }
     /// The metrics for the picked day; every score card below reads this instead of "latest".
     private var shown: DailyMetric? { byDay[activeDay] }
 
     var body: some View {
-        ScreenScaffold(title: greetingWord, subtitle: dateLine, spacing: Self.headerGap) {
+        ScreenScaffold(title: "Today", subtitle: dateLine, spacing: Self.headerGap, anchor: router.location.anchor) {
             // One uniform gap between the notices, week strip and cards (the scaffold's section gap is too loose here).
             VStack(alignment: .leading, spacing: NoopMetrics.gap) {
                 PairingResetNotice()
                 ConnectionStrip()
                 SyncProgressStrip()
-                TonightSleepCard { open(.sleep) }
-                WeekStrip(activeDay: activeDay, byDay: byDay) { selectedDay = $0 }
-                if let detail {
-                    detailPage(detail).transition(.opacity)
-                } else {
-                    if shown?.recovery == nil {
-                        StrandNotice(
-                            symbol: "sparkles",
-                            title: "Your scores are building",
-                            message: "Live heart rate works from the strap right away. Recovery, strain and sleep build over your next few nights of wear. To see your history now, import your WHOOP export in Settings → Data."
-                        )
-                    }
-                    dashboard.transition(.opacity)
-                    CheckInCard()
+                TonightCard { router.open(.domain(.sleep), anchor: "tonight") }
+                WeekStrip(activeDay: activeDay, byDay: byDay) { router.pick(day: $0) }
+                if shown?.recovery == nil {
+                    StrandNotice(
+                        symbol: "sparkles",
+                        title: "Your scores are building",
+                        message: "Live heart rate works from the strap right away. Recovery, strain and sleep build over your next few nights of wear. To see your history now, import your WHOOP export in Settings → Data."
+                    )
                 }
+                dashboard
+                CheckInCard()
+                MoreLinks()
             }
-            .animation(.easeInOut(duration: 0.2), value: detail)
         }
         .task(id: "\(activeDay)-\(repo.dataVersion)") { await loadAll() }
     }
@@ -66,17 +59,7 @@ struct TodayView: View {
     /// Heading to first content: a little more than the card gap, so the heading reads as the page's own.
     private static let headerGap: CGFloat = 20
 
-    private func open(_ d: TodayDetail) { detail = d }
-    private func close() { detail = nil }
-
-    @ViewBuilder
-    private func detailPage(_ d: TodayDetail) -> some View {
-        switch d {
-        case .recovery: RecoveryDetailView(day: shown, days: repo.days, official: repo.isOfficial(activeDay), back: close)
-        case .sleep:    SleepDetailView(day: shown, days: repo.days, back: close)
-        case .strain:   StrainDetailView(day: shown, dayKey: activeDay, days: repo.days, back: close)
-        }
-    }
+    private func open(_ d: Domain) { router.open(.domain(d), day: activeDay) }
 
     // MARK: Widgets
 
@@ -214,24 +197,11 @@ struct TodayView: View {
 
     // MARK: - Derived text
 
-    /// Greeting word used as the section's trailing label (no lone text block).
-    private var greetingWord: String {
-        let h = Calendar.current.component(.hour, from: Date())
-        switch h {
-        case ..<12:   return "Good morning"
-        case 12..<17: return "Good afternoon"
-        default:      return "Good evening"
-        }
-    }
-
+    /// The picked day, said plainly when it is not today.
     private var dateLine: String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "EEEE, d MMMM"
-        if let date = WeekStrip.date(activeDay) { return f.string(from: date) }
-        return f.string(from: Date())
+        let long = DayKey.long(activeDay)
+        return activeDay == Repository.dayString(Date()) ? long : "Showing \(long)"
     }
-
 
     private func sleepValue(_ d: DailyMetric?) -> String {
         guard let m = d?.totalSleepMin else { return "—" }
@@ -240,6 +210,68 @@ struct TodayView: View {
     }
 }
 
+
+// MARK: - Tonight and cross-domain links
+
+/// The Tonight card with the night it plans spelled out, so it never reads as the picked day's night.
+private struct TonightCard: View {
+    let openSleep: () -> Void
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { ctx in
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text("TONIGHT").font(.system(size: 10, weight: .semibold)).tracking(0.8).foregroundStyle(StrandPalette.textTertiary)
+                    Text(DayKey.tonightTitle(now: ctx.date)).font(.system(size: 11, weight: .medium)).foregroundStyle(StrandPalette.textSecondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+                TonightSleepCard(openSleep: openSleep)
+            }
+        }
+    }
+}
+
+/// Pages that read across Recovery, Sleep and Strain: Health (Fitness Scale, VO₂max, Health Monitor), score trends
+/// side by side, and Highlights. Each opens with Back to Today.
+private struct MoreLinks: View {
+    @EnvironmentObject var router: AppRouter
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader("Across your data")
+            EqualRowLayout(minWidth: 240, fallbackColumns: 1, spacing: NoopMetrics.gap) {
+                link("Health", "Fitness Scale · VO₂max · monitor", "heart.text.square.fill", StrandPalette.metricRose, .health)
+                link("Scores", "Recovery, sleep, strain over time", "chart.xyaxis.line", StrandPalette.accent, .scores)
+                link("Highlights", "Records and streaks", "trophy.fill", StrandPalette.metricAmber, .highlights)
+            }
+        }
+        .id("more-links")
+    }
+
+    private func link(_ title: String, _ detail: String, _ symbol: String, _ tint: Color, _ screen: Screen) -> some View {
+        Button { router.open(screen) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(StrandPalette.ink(tint))
+                    .frame(width: 32, height: 32)
+                    .background(tint.opacity(0.16), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(StrandPalette.textPrimary)
+                    Text(detail).font(.system(size: 12)).foregroundStyle(StrandPalette.textSecondary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(StrandPalette.textTertiary)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .strandSurface(cornerRadius: 16)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens \(title)")
+    }
+}
 
 // MARK: - Week calendar strip
 
@@ -757,6 +789,7 @@ struct HeartRateDayCard: View {
 
     return TodayView()
         .environmentObject(repo)
+        .environmentObject(AppRouter())
         .environmentObject(ProfileStore())
         .environmentObject(LiveHeartRate())
         .frame(width: 920, height: 940)

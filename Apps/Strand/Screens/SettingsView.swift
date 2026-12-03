@@ -11,12 +11,15 @@ struct SettingsView: View {
     @EnvironmentObject var live: LiveState
     @EnvironmentObject var profile: ProfileStore
 
+    /// A section to scroll to on arrival (e.g. `zone-editor` from Strain's zone card).
+    var anchor: String? = nil
+
     /// Settings read best as one calm column; wider windows leave the rest as margin.
     static let columnWidth: CGFloat = 780
 
     var body: some View {
         ScreenScaffold(title: "Settings",
-                       subtitle: "Your strap, profile and data — all stored on this Mac.") {
+                       subtitle: "Your strap, profile and data — all stored on this Mac.", anchor: anchor) {
             VStack(alignment: .leading, spacing: 32) {
                 PairingResetNotice()
                 strapHero
