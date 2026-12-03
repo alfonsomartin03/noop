@@ -47,7 +47,8 @@ final class IntelligenceEngine: ObservableObject {
     }
 
     /// v5: strain and its zones cover awake time only (confident sleep and naps excluded); energy on supported seconds.
-    static let scoringVersion = 5
+    /// v6 (#113): load records also store per-BPM seconds so custom display zones cover all history. Scores are unchanged.
+    static let scoringVersion = 6
     private static let scoringVersionKey = "scoringVersionApplied"
 
     /// Days recomputed in one transaction of a re-score. Each batch commits on its own, so an interruption keeps them

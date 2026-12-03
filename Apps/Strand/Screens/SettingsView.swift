@@ -2,6 +2,7 @@ import SwiftUI
 import StrandDesign
 import WhoopStore
 import StrandSync
+import StrandAnalytics
 
 /// Settings ▸ General: a strap hero (status, battery, actions), then labelled groups of rows — connection, battery
 /// alerts, profile, data, check-ins and about — in one reading column.
@@ -467,6 +468,10 @@ struct ProfileCard: View {
                 rowDivider
                 hrMaxRow
 
+                groupHeader("Heart-rate zones")
+                    .padding(.top, 20)
+                ZoneSchemeEditor(profile: profile)
+
                 groupHeader("Health age · optional")
                     .padding(.top, 20)
                 Text("For the functional-age estimate on the Health page. A VO₂max test counts for 2 years.")
@@ -597,6 +602,95 @@ struct ProfileCard: View {
         Rectangle()
             .fill(StrandPalette.hairline)
             .frame(height: 1)
+    }
+}
+
+/// Display heart-rate zones (#113): automatic %HRmax bands or five custom BPM cutoffs, with a preview, validation, save
+/// and reset. Display only: strain, load, workout detection and sleep need keep the calibrated bands.
+struct ZoneSchemeEditor: View {
+    @ObservedObject var profile: ProfileStore
+    /// Lower cutoffs being edited; nil while not editing.
+    @State private var draft: [Int]?
+
+    private var saved: [Int]? { if case .custom(let c) = profile.zoneScheme { return c.lowerBPM } else { return nil } }
+    private var automaticCutoffs: [Int] { HRZoneCutoffs.automatic(maxHR: Double(profile.hrMax)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ProfileRow(label: "Zones", note: profile.zoneScheme.isCustom ? "Your cutoffs" : "From max heart rate") {
+                Picker("Zones", selection: Binding(get: { profile.zoneScheme.isCustom || draft != nil }, set: { custom in
+                    if custom { draft = saved ?? automaticCutoffs } else { draft = nil; profile.resetZonesToAutomatic() }
+                })) {
+                    Text("Automatic").tag(false)
+                    Text("Custom").tag(true)
+                }
+                .labelsHidden().pickerStyle(.segmented).fixedSize()
+                .accessibilityLabel("Heart-rate zones")
+            }
+            preview(draft ?? saved ?? automaticCutoffs, editable: draft != nil)
+            if let draft { editorFooter(draft) }
+            else if profile.zoneScheme.isCustom {
+                HStack {
+                    Button("Edit") { self.draft = saved }
+                    Button("Reset to automatic") { profile.resetZonesToAutomatic() }
+                }
+                .controlSize(.small).padding(.vertical, 8)
+            }
+            Text("Used for zone colours and zone time. Strain, load and sleep need always use the bands from max heart rate.")
+                .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 6)
+        }
+        .id("zone-editor")
+    }
+
+    private func preview(_ cutoffs: [Int], editable: Bool) -> some View {
+        VStack(spacing: 4) {
+            ForEach(0..<5, id: \.self) { i in
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 2).fill(StrandPalette.hrZoneColor(i + 1)).frame(width: 9, height: 9)
+                    Text("Zone \(i + 1)").font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
+                    Spacer(minLength: 12)
+                    if editable {
+                        Stepper("Zone \(i + 1) starts at \(cutoffs[i]) bpm",
+                                value: Binding(get: { draft?[i] ?? cutoffs[i] }, set: { draft?[i] = $0 }),
+                                in: HRZoneCutoffs.acceptedBPM)
+                            .labelsHidden()
+                    }
+                    Text(range(cutoffs, i)).font(StrandFont.subhead).monospacedDigit()
+                        .foregroundStyle(StrandPalette.textPrimary)
+                        .frame(minWidth: 96, alignment: .trailing)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func range(_ c: [Int], _ i: Int) -> String {
+        i == 4 ? "\(c[4])+ bpm" : (c[i + 1] > c[i] ? "\(c[i])–\(c[i + 1] - 1) bpm" : "\(c[i]) bpm")
+    }
+
+    @ViewBuilder private func editorFooter(_ cutoffs: [Int]) -> some View {
+        let problem: String? = {
+            do { _ = try HRZoneCutoffs(cutoffs); return nil }
+            catch HRZoneCutoffs.Invalid.notIncreasing(let z) { return "Zone \(z) must start above Zone \(z - 1)." }
+            catch HRZoneCutoffs.Invalid.outOfRange(let z, _) {
+                return "Zone \(z) must be \(HRZoneCutoffs.acceptedBPM.lowerBound)–\(HRZoneCutoffs.acceptedBPM.upperBound) bpm."
+            }
+            catch { return "Five increasing values are needed." }
+        }()
+        if let problem {
+            Text(problem).font(StrandFont.footnote).foregroundStyle(StrandPalette.statusCriticalInk)
+        }
+        HStack {
+            Button("Save") { if profile.setCustomZones(cutoffs) == nil { draft = nil } }
+                .disabled(problem != nil || cutoffs == saved)
+                .keyboardShortcut(.defaultAction)
+            Button("Cancel") { draft = nil }
+            Button("Start from automatic") { draft = automaticCutoffs }
+        }
+        .controlSize(.small).padding(.vertical, 8)
     }
 }
 

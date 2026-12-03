@@ -64,8 +64,11 @@ struct DayHRStats {
     /// The profile values a summary needs, so it can be built away from the main actor.
     struct Inputs: Sendable {
         let age: Double, maxHROverride: Double?, body: UserProfile
+        /// Display zones (#113); the HRmax below still comes from the calibration.
+        let scheme: HRZoneScheme
         @MainActor init(_ profile: ProfileStore) {
             age = Double(profile.age)
+            scheme = profile.zoneScheme
             maxHROverride = profile.hrMaxOverride > 0 ? Double(profile.hrMaxOverride) : nil
             body = UserProfile(weightKg: profile.weightKg, heightCm: profile.heightCm, age: Double(profile.age), sex: profile.sex)
         }
@@ -76,7 +79,8 @@ struct DayHRStats {
         // Validated once: everything below reads the same supported seconds.
         let support = SupportedHR(raw: hr)
         samples = hr.sorted { $0.ts < $1.ts }
-        zoneSet = HRZones.zones(age: inputs.age, maxHROverride: maxHR ?? inputs.maxHROverride)
+        let calibrated = HRZones.zones(age: inputs.age, maxHROverride: maxHR ?? inputs.maxHROverride)
+        zoneSet = inputs.scheme.zoneSet(maxHR: calibrated.maxHR)
         inZone = HRZones.timeInZone(support, zoneSet: zoneSet)
         coveredS = Double(support.observedSeconds)
         supportedIntervals = support.intervals.map { ($0.start, $0.end) }
@@ -732,7 +736,15 @@ struct StrainDetailView: View {
 
     /// Minutes in Zone 2 or higher while awake, when NOOP scored the day.
     private var awakeActiveMin: Double? {
-        load?.summary.map { Double($0.zoneSeconds[2...5].reduce(0, +)) / 60 }
+        displayZoneSeconds.map { Double($0[2...5].reduce(0, +)) / 60 }
+    }
+
+    /// The scored awake seconds split into the display zones (#113). Automatic = the stored calibrated split; custom
+    /// re-buckets the stored BPM histogram, and is nil for a day scored before histograms (until it is re-scored).
+    private var displayZoneSeconds: [Int]? {
+        guard let summary = load?.summary, summary.zoneSeconds.count >= 6 else { return nil }
+        guard profile.zoneScheme.isCustom else { return summary.zoneSeconds }
+        return summary.zoneSeconds(in: zones)
     }
 
     /// Says how much of the awake day the score covers, or why there is none. Only for a score NOOP computed: imports win.
@@ -758,15 +770,19 @@ struct StrainDetailView: View {
             HStack {
                 Text("Awake-time heart-rate zones").font(.system(size: 17, weight: .semibold)).foregroundStyle(StrandPalette.textPrimary)
                 Spacer()
-                Text(summary == nil ? "Shown once this day is scored" : "Max HR \(Int(zones.maxHR.rounded())) bpm")
+                Text(summary == nil ? "Shown once this day is scored"
+                     : profile.zoneScheme.isCustom ? "Custom zones" : "Max HR \(Int(zones.maxHR.rounded())) bpm")
                     .font(.system(size: 12)).foregroundStyle(StrandPalette.textTertiary)
             }
-            if let summary, summary.zoneSeconds.count >= 6 {
+            if let summary, let split = displayZoneSeconds {
                 ZoneSpectrum((0...5).map { z in
-                    ZoneSpectrumSegment(zone: z, seconds: summary.zoneSeconds[z],
+                    ZoneSpectrumSegment(zone: z, seconds: split[z],
                                         range: z == 0 ? "<\(Int(zones.zones[0].lower.rounded())) bpm"
                                                       : "\(Int(zones.zones[z - 1].lower.rounded()))–\(Int(zones.zones[z - 1].upper.rounded())) bpm")
                 }, gapSeconds: summary.unknownS, gapLabel: "Not recorded")
+            } else if summary != nil {
+                Text("Not available in custom zones until this day is re-scored.")
+                    .font(StrandFont.caption).foregroundStyle(StrandPalette.textTertiary)
             } else {
                 Text("Zone time appears after NOOP scores this day from the strap's heart rate.")
                     .font(StrandFont.caption).foregroundStyle(StrandPalette.textTertiary)
@@ -775,6 +791,7 @@ struct StrainDetailView: View {
         .padding(NoopMetrics.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .strandSurface()
+        .id("strain-zones")
     }
 
     private func workoutTint(_ w: WorkoutRow) -> Color {

@@ -192,3 +192,9 @@ Item 12 is partly out of reach. Raw samples, imports and earlier algorithm outpu
    - This needs only consumer hardware and gives the HRV pipeline its first reference.
 2. **Phase B:** add PSG for 2+ nights per participant (at least 30 people, varied ages, skin tones and sleep quality). Export 30-s reference epochs and score `heuristic-quota-v1` with `StagingEvaluation` in participant-held-out folds. Report sleep sensitivity, **wake specificity**, κ with participant-clustered intervals, TST/WASO bias, and stage coverage.
 3. Both phases need informed consent and an ethics review for any recruitment beyond the developer.
+
+## Custom heart-rate zones (`zones-display-v1`, #113)
+
+Users can replace the automatic %HRmax zones with five lower cutoffs in whole BPM (strictly increasing, 40–240). Below the Zone 1 cutoff is unzoned, a reading exactly on a cutoff is in the higher zone, and Zone 5 has no upper limit (readings above HRmax stay in Zone 5). Custom cutoffs do not move with age or HRmax; an invalid stored value falls back to automatic.
+
+Custom zones are for **classification and display only**: live zone, day and Strain-detail zone time, Activity trends and the phone summary's zone minutes. Fitted load, strain, workout detection, sleep-need exertion and energy keep the calibrated %HRmax bands, so editing cutoffs never changes a score or past fitness by relabelling. Each scored day and session stores its supported seconds per BPM (`LoadSummary.bpmHistogram`, load version `cardio-load-awake-2026.12`), and display zones re-bucket that histogram with the day's own HRmax snapshot. A day scored before histograms existed is shown as not available in custom zones rather than mixed with the automatic split; scoring version 6 back-fills every day. A scheme change revises the phone's daily summaries through the existing revision path.

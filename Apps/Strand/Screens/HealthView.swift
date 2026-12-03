@@ -82,7 +82,7 @@ private struct HeartRateSection: View {
         let displayHR = self.displayHR
         let hasLiveHR = displayHR != nil
         let fraction = hrFraction(displayHR)
-        let zone = displayHR.map { LiveHeartRate.zone(bpm: $0, maxHR: profile.hrMax) } ?? 0
+        let zone = displayHR.map { LiveHeartRate.zone(bpm: $0, maxHR: profile.hrMax, scheme: profile.zoneScheme) } ?? 0
         let series = hrSeries(displayHR)
 
         return VStack(alignment: .leading, spacing: NoopMetrics.gap) {

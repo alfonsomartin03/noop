@@ -51,9 +51,9 @@ final class LiveHeartRate: ObservableObject {
 
     private func publish(_ v: Int?) { if bpm != v { bpm = v } }
 
-    /// Live zone on the same %HRmax bands scoring uses (`HRZones`): 1…5, or 0 below Zone 1.
-    static func zone(bpm: Int, maxHR: Int) -> Int {
-        HRZones.zones(maxHR: Double(max(maxHR, 1))).zoneNumber(forBPM: Double(bpm))
+    /// Live zone in the display scheme (#113; automatic = the %HRmax bands scoring uses): 1…5, or 0 below Zone 1.
+    static func zone(bpm: Int, maxHR: Int, scheme: HRZoneScheme = .automatic) -> Int {
+        scheme.zoneSet(maxHR: Double(max(maxHR, 1))).zoneNumber(forBPM: Double(bpm))
     }
 
     /// "Zone 3", or "Below Zone 1".

@@ -132,7 +132,7 @@ struct LiveView: View {
     private var heartCaption: String {
         guard let hr = displayHR else { return live.phase.title }
         let pct = Int((Double(hr) / Double(max(profile.hrMax, 1)) * 100).rounded())
-        return "\(LiveHeartRate.zoneLabel(LiveHeartRate.zone(bpm: hr, maxHR: profile.hrMax))) · \(pct)% of max"
+        return "\(LiveHeartRate.zoneLabel(LiveHeartRate.zone(bpm: hr, maxHR: profile.hrMax, scheme: profile.zoneScheme))) · \(pct)% of max"
     }
 
     // MARK: - Controls
