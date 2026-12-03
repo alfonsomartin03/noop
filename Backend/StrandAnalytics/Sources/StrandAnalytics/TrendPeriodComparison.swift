@@ -79,18 +79,36 @@ public struct ZoneTotals: Equatable, Sendable {
     /// All supported awake seconds in those days (Zone 0 included), for context.
     public let observedS: Int
 
+    /// Scored days left out because they cannot be shown in the selected custom zones (scored before histograms).
+    public let unavailableDays: Int
+
     public var totalS: Int { seconds.reduce(0, +) }
 
-    public static func sum(_ records: [DayLoadRecord]) -> ZoneTotals {
-        var s = [Int](repeating: 0, count: 5), days = 0, observed = 0
+    public init(seconds: [Int], days: Int, observedS: Int, unavailableDays: Int = 0) {
+        self.seconds = seconds; self.days = days; self.observedS = observedS; self.unavailableDays = unavailableDays
+    }
+
+    /// - Parameter scheme: display zones (#113). Automatic uses each day's stored calibrated split; custom re-buckets each
+    ///   day's BPM histogram with the day's own HRmax snapshot, and counts days without one as unavailable.
+    public static func sum(_ records: [DayLoadRecord], scheme: HRZoneScheme = .automatic) -> ZoneTotals {
+        var s = [Int](repeating: 0, count: 5), days = 0, observed = 0, unavailable = 0
         // One record per day: a duplicate day must not count twice.
         var seen = Set<String>()
         for r in records where seen.insert(r.day).inserted {
-            guard let z = r.summary?.zoneSeconds, z.count >= 6 else { continue }
+            guard let summary = r.summary, summary.zoneSeconds.count >= 6 else { continue }
+            let z: [Int]
+            if scheme.isCustom {
+                guard let maxHR = r.calibration.hrMax, let split = summary.zoneSeconds(in: scheme.zoneSet(maxHR: maxHR)) else {
+                    unavailable += 1; continue
+                }
+                z = split
+            } else {
+                z = summary.zoneSeconds
+            }
             for i in 1...5 { s[i - 1] += z[i] }
             days += 1
-            observed += r.summary?.observedS ?? 0
+            observed += summary.observedS
         }
-        return ZoneTotals(seconds: s, days: days, observedS: observed)
+        return ZoneTotals(seconds: s, days: days, observedS: observed, unavailableDays: unavailable)
     }
 }

@@ -26,7 +26,7 @@ struct MenuBarLabel: View {
 
     private var dotColor: Color {
         guard live.connected else { return StrandPalette.textTertiary }
-        if let hr = displayHR { return StrandPalette.hrZoneColor(LiveHeartRate.zone(bpm: hr, maxHR: profile.hrMax)) }
+        if let hr = displayHR { return StrandPalette.hrZoneColor(LiveHeartRate.zone(bpm: hr, maxHR: profile.hrMax, scheme: profile.zoneScheme)) }
         return StrandPalette.statusPositive
     }
 

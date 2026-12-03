@@ -13,6 +13,29 @@ final class ProfileStore: ObservableObject {
     @Published var heightCm: Double { didSet { d.set(heightCm, forKey: K.height) } }
     /// 0 = auto-estimate from age.
     @Published var hrMaxOverride: Int { didSet { d.set(hrMaxOverride, forKey: K.hrMax) } }
+    /// Display zones (#113): automatic %HRmax bands, or five fixed BPM cutoffs saved together under one key. Only live
+    /// zone, zone time, Activity trends and the phone's zone minutes read it; scores keep the calibrated bands.
+    @Published private(set) var zoneScheme: HRZoneScheme
+
+    /// Saves a valid set atomically; an invalid one is refused and nothing changes.
+    @discardableResult
+    func setCustomZones(_ lowerBPM: [Int]) -> HRZoneCutoffs.Invalid? {
+        do {
+            let c = try HRZoneCutoffs(lowerBPM)
+            d.set(c.lowerBPM, forKey: K.zones)
+            zoneScheme = .custom(c)
+            return nil
+        } catch let e as HRZoneCutoffs.Invalid { return e } catch { return nil }
+    }
+
+    func resetZonesToAutomatic() {
+        d.removeObject(forKey: K.zones)
+        zoneScheme = .automatic
+    }
+
+    /// The zones shown for a calibrated HRmax (default: the profile's current one).
+    func displayZones(maxHR: Double? = nil) -> HRZoneSet { zoneScheme.zoneSet(maxHR: maxHR ?? Double(hrMax)) }
+
     /// Optional birth date for functional age and sleep-need eligibility.
     @Published var birthDate: Date? {
         didSet {
@@ -51,6 +74,7 @@ final class ProfileStore: ObservableObject {
     private enum K {
         static let age = "profile.age", sex = "profile.sex", weight = "profile.weightKg"
         static let height = "profile.heightCm", hrMax = "profile.hrMaxOverride", birth = "profile.birthDate"
+        static let zones = "profile.hrZoneCutoffs"
         static let vo2 = "profile.vo2max", vo2Method = "profile.vo2maxMethod", vo2Date = "profile.vo2maxDate"
     }
 
@@ -62,6 +86,7 @@ final class ProfileStore: ObservableObject {
         weightKg = d.object(forKey: K.weight) as? Double ?? 75
         heightCm = d.object(forKey: K.height) as? Double ?? 178
         hrMaxOverride = d.object(forKey: K.hrMax) as? Int ?? 0
+        zoneScheme = HRZoneScheme(persisted: d.array(forKey: K.zones))
         birthDate = (d.object(forKey: K.birth) as? Double).map { Date(timeIntervalSince1970: $0) }
         measuredVO2 = d.object(forKey: K.vo2) as? Double
         measuredVO2Method = d.string(forKey: K.vo2Method) ?? "Lab test (CPET)"

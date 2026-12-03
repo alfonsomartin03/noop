@@ -156,3 +156,112 @@ public enum HRZones {
         return TimeInZone(seconds: zoneSeconds, belowZone1: below)
     }
 }
+
+// MARK: - Display zone scheme (#113)
+//
+// Users may replace the automatic %HRmax bands with five fixed BPM cutoffs for *classification and display only*: live
+// zone, day/workout zone time, Activity trends and the phone summary's zone minutes. The calibrated bands above stay
+// behind fitted load, strain, workout detection and sleep-need exertion, so editing display cutoffs never moves a score.
+//
+// Contract (`zones-display-v1`): one lower cutoff per zone in whole BPM, strictly increasing, each in `acceptedBPM`.
+// Below the Zone 1 cutoff is unzoned (0); a reading exactly on a cutoff is in the higher zone; Zone 5 is open-ended.
+// Custom cutoffs are absolute and do not follow age or HRmax. Anything invalid falls back to automatic.
+
+public enum HRZoneScheme: Equatable, Sendable {
+    case automatic
+    case custom(HRZoneCutoffs)
+
+    public static let contractVersion = "zones-display-v1"
+
+    /// Stable identity for caches and stored projections that depend on the scheme.
+    public var identity: String {
+        switch self {
+        case .automatic: return "\(Self.contractVersion):auto"
+        case .custom(let c): return "\(Self.contractVersion):custom:" + c.lowerBPM.map(String.init).joined(separator: ",")
+        }
+    }
+
+    public var isCustom: Bool { if case .custom = self { return true } else { return false } }
+
+    /// The zones to show for a calibrated HRmax (the day's snapshot or the profile's current value).
+    public func zoneSet(maxHR: Double) -> HRZoneSet {
+        switch self {
+        case .automatic: return HRZones.zones(maxHR: maxHR, source: "automatic")
+        case .custom(let c): return c.zoneSet(maxHR: maxHR)
+        }
+    }
+
+    /// Persisted form: a valid five-value array (whole numbers, or their decimal text) is custom; anything else (missing,
+    /// wrong length, out of range, not increasing, non-integer) is automatic.
+    public init(persisted: [Any]?) {
+        guard let raw = persisted else { self = .automatic; return }
+        let ints = raw.compactMap { v -> Int? in
+            if let i = v as? Int { return i }
+            if let d = v as? Double, d.isFinite, d == d.rounded() { return Int(d) }
+            if let t = v as? String { return Int(t) }   // launch-argument arrays arrive as text
+            return nil
+        }
+        if ints.count == raw.count, let c = try? HRZoneCutoffs(ints) { self = .custom(c) } else { self = .automatic }
+    }
+}
+
+public struct HRZoneCutoffs: Equatable, Sendable {
+    /// Lower cutoffs for Zones 1…5, BPM.
+    public let lowerBPM: [Int]
+    /// Accepted range for any cutoff, BPM (resting floor to a ceiling above any plausible adult maximum).
+    public static let acceptedBPM = 40...240
+
+    public enum Invalid: Error, Equatable, Sendable {
+        case count(Int)
+        case outOfRange(zone: Int, bpm: Int)
+        case notIncreasing(zone: Int)
+    }
+
+    public init(_ lowerBPM: [Int]) throws {
+        guard lowerBPM.count == 5 else { throw Invalid.count(lowerBPM.count) }
+        for (i, v) in lowerBPM.enumerated() where !Self.acceptedBPM.contains(v) { throw Invalid.outOfRange(zone: i + 1, bpm: v) }
+        for i in 1..<5 where lowerBPM[i] <= lowerBPM[i - 1] { throw Invalid.notIncreasing(zone: i + 1) }
+        self.lowerBPM = lowerBPM
+    }
+
+    /// The automatic bands for `maxHR`, rounded to whole BPM: the starting point for an edit.
+    public static func automatic(maxHR: Double) -> [Int] {
+        (0..<5).map { Int((HRZones.zoneEdges[$0] * maxHR).rounded()) }
+    }
+
+    /// Zone 5's upper edge is only a label (Zone 5 is open-ended): HRmax, or one above the cutoff when HRmax is lower.
+    public func zoneSet(maxHR: Double) -> HRZoneSet {
+        let top = max(maxHR, Double(lowerBPM[4] + 1))
+        let zones = (0..<5).map { i -> HRZone in
+            let lo = Double(lowerBPM[i]), hi = i < 4 ? Double(lowerBPM[i + 1]) : top
+            return HRZone(number: i + 1, lower: lo, upper: hi, lowerPct: maxHR > 0 ? lo / maxHR : 0, upperPct: maxHR > 0 ? hi / maxHR : 0)
+        }
+        return HRZoneSet(zones: zones, maxHR: maxHR, source: "custom")
+    }
+}
+
+/// Supported seconds per whole BPM, so stored time can be re-bucketed under any zone scheme without the raw stream.
+public struct BPMHistogram: Codable, Equatable, Sendable {
+    /// BPM of `seconds[0]`.
+    public let start: Int
+    public let seconds: [Int]
+
+    public init(start: Int, seconds: [Int]) { self.start = start; self.seconds = seconds }
+
+    init(_ support: SupportedHR) {
+        let bpms = support.intervals.map(\.bpm)
+        guard let lo = bpms.min(), let hi = bpms.max() else { self.init(start: 0, seconds: []); return }
+        var s = [Int](repeating: 0, count: hi - lo + 1)
+        for x in support.intervals { s[x.bpm - lo] += x.seconds }
+        self.init(start: lo, seconds: s)
+    }
+
+    public var totalSeconds: Int { seconds.reduce(0, +) }
+
+    /// Seconds below Zone 1, then in Zones 1…5 (six entries), for `zoneSet`.
+    public func zoneSeconds(_ zoneSet: HRZoneSet) -> [Int] {
+        var out = [Int](repeating: 0, count: 6)
+        for (i, s) in seconds.enumerated() where s > 0 { out[zoneSet.zoneNumber(forBPM: Double(start + i))] += s }
+        return out
+    }
+}

@@ -91,6 +91,12 @@ public struct LoadSummary: Codable, Equatable, Sendable {
     public let zoneLoad: Double
     /// Edwards zone load, AU: weights 1…5 on the %HRmax bands, zero below 50 %.
     public let edwardsLoad: Double
+    /// The same supported seconds per whole BPM (#113), so display zones can be re-bucketed. Nil in records scored
+    /// before `cardio-load-awake-2026.12`; never an input to any load.
+    public let bpmHistogram: BPMHistogram?
+
+    /// Seconds below Zone 1, then Zones 1…5, under a display zone set. Nil when this record has no histogram.
+    public func zoneSeconds(in zoneSet: HRZoneSet) -> [Int]? { bpmHistogram?.zoneSeconds(zoneSet) }
 
     public var unknownS: Int { max(0, requestedS - observedS) }
     public var coverage: Double { requestedS > 0 ? Double(observedS) / Double(requestedS) : 0 }
@@ -114,6 +120,7 @@ public struct LoadSummary: Codable, Equatable, Sendable {
         peakHR = peak; zoneSeconds = zoneS; aboveMaxS = above
         zoneLoad = (1...5).reduce(0.0) { $0 + StrainScorer.whoopZoneWeights[$1 - 1] * Double(zoneS[$1]) / 60 }
         edwardsLoad = (1...5).reduce(0.0) { $0 + Double($1) * Double(zoneS[$1]) / 60 }
+        bpmHistogram = BPMHistogram(support)
     }
 
     /// Share of observed time per zone (0…5) in percent, 1 dp. Empty when nothing was observed.
@@ -133,7 +140,7 @@ public enum CardioLoad {
     public static let completeDayCoverage = 0.9
 
     /// Versions stored with every result. Bump the one whose definition changed.
-    public static let loadVersion = "cardio-load-awake-2026.10"
+    public static let loadVersion = "cardio-load-awake-2026.12"
     public static let detectorVersion = "episode-detector-2026.11-trim"
 
     /// Mean %HRR over supported seconds, clamped per interval to [0, 100]. Nil when reserve is unknown or invalid.

@@ -768,12 +768,14 @@ struct VitalsTrendsContent: View {
 /// Load and movement over time: day strain, zone time and stored workouts.
 struct ActivityTrendsView: View {
     @EnvironmentObject var repo: Repository
+    @EnvironmentObject var profile: ProfileStore
     @State private var workouts: [WorkoutRow] = []
     @State private var loads: [DayLoadRecord] = []
     @State private var loaded = false
 
     var body: some View {
-        ActivityTrendsContent(days: repo.days, workouts: workouts, loads: loads, loaded: loaded && repo.loaded)
+        ActivityTrendsContent(days: repo.days, workouts: workouts, loads: loads, loaded: loaded && repo.loaded,
+                              zoneScheme: profile.zoneScheme)
             .task(id: repo.dataVersion) {
                 workouts = await repo.workoutRows()
                 loads = await repo.dayLoads(from: "0000-00-00", to: "9999-99-99")
@@ -787,11 +789,12 @@ struct ActivityTrendsContent: View {
     let workouts: [WorkoutRow]
     var loads: [DayLoadRecord] = []
     let loaded: Bool
+    var zoneScheme: HRZoneScheme = .automatic
     @State private var range: TrendRange
 
     init(days: [DailyMetric], workouts: [WorkoutRow], loads: [DayLoadRecord] = [], loaded: Bool,
-         initialRange: TrendRange = .month) {
-        self.days = days; self.workouts = workouts; self.loads = loads; self.loaded = loaded
+         zoneScheme: HRZoneScheme = .automatic, initialRange: TrendRange = .month) {
+        self.days = days; self.workouts = workouts; self.loads = loads; self.loaded = loaded; self.zoneScheme = zoneScheme
         _range = State(initialValue: initialRange)
     }
 
@@ -825,7 +828,9 @@ struct ActivityTrendsContent: View {
                 TrendLineCard(title: "Day strain", unit: "", series: strain, gradient: StrandPalette.strainGradient,
                               valueRange: 0...21, format: { String(format: "%.1f", $0) },
                               note: "cardiovascular load, awake time")
-                ZoneTotalsCard(totals: ZoneTotals.sum(zoneWindow(strain.effective, anchor: anchor)), range: strain.effective)
+                ZoneTotalsCard(totals: ZoneTotals.sum(zoneWindow(strain.effective, anchor: anchor), scheme: zoneScheme),
+                               range: strain.effective, custom: zoneScheme.isCustom)
+                    .id("zone-totals")
                 workoutsCard(sessions)
             }
         }
@@ -868,9 +873,16 @@ struct ActivityTrendsContent: View {
 struct ZoneTotalsCard: View {
     let totals: ZoneTotals
     let range: TrendRange
+    var custom = false
+
+    private var caption: String {
+        var c = "\(custom ? "Custom zones" : "Zones 1–5") · \(range.subtitle.lowercased()) · \(totals.days) scored day\(totals.days == 1 ? "" : "s")"
+        if totals.unavailableDays > 0 { c += " · \(totals.unavailableDays) not in custom zones" }
+        return c
+    }
 
     var body: some View {
-        TrendCard(title: "Time in heart-rate zones", caption: "Zones 1–5 · \(range.subtitle.lowercased()) · \(totals.days) scored day\(totals.days == 1 ? "" : "s")",
+        TrendCard(title: "Time in heart-rate zones", caption: caption,
                   value: totals.days == 0 ? nil : DayMath.hm(Double(totals.totalS) / 60), valueLabel: "Zones 1–5 total",
                   height: 150, accent: StrandPalette.zone3) {
             if totals.days == 0 {

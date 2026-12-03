@@ -101,7 +101,7 @@ if let mode = args.dropFirst(5).first {
     } else if mode == "--score" {
         let t = ContinuousClock.now
         let out = try await IncrementalScorer.run(store: store, request: ScoringRequest(
-            rawId: rawId, profile: profile, maxHROverride: maxHR, scoringVersion: 5, now: Int(Date().timeIntervalSince1970), maxDays: 21))
+            rawId: rawId, profile: profile, maxHROverride: maxHR, scoringVersion: 6, now: Int(Date().timeIntervalSince1970), maxDays: 21))
         print(String(format: "%8.0f ms  recomputed %d: %@", ms(t), out.recomputed.count, out.recomputed.joined(separator: " ")))
         print("          reasons:", Dictionary(grouping: out.reasons.values, by: \.rawValue).mapValues(\.count))
     } else {

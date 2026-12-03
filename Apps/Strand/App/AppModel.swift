@@ -129,6 +129,9 @@ final class AppModel: ObservableObject {
             .sink { [weak self] _ in self?.alarms.syncDeviceAlarm() }.store(in: &hrCancellables)
 
         sync.applyCompanionMode = { [weak self] on in self?.ble.setCompanionMode(on) }
+        // Display zones changed (#113): the phone's zone minutes are rebuilt for every scored day on the next refresh.
+        profile.$zoneScheme.removeDuplicates().dropFirst()
+            .sink { [weak self] _ in Task { await self?.refreshSummaryDetails() } }.store(in: &hrCancellables)
         sync.onPhonePaired = { [weak self] in Task { await self?.refreshSummaryDetails(); await self?.refreshSummaryDetails() } }
         sync.restore()
         if let mode = LaunchMode.fixtureBattery, ["cycle", "charging"].contains(mode) { playFixtureBattery(mode) }
@@ -336,6 +339,8 @@ final class AppModel: ObservableObject {
     private var syncedSleepNeedNights: [String: Double]?
     private var syncedSleepExertion: SleepNeed.Exertion?
     private var syncedSleepNeedEligibility: Bool?
+    /// Display-zone identity the phone's summaries were last built with.
+    static let syncedZoneSchemeKey = "noop.sync.zoneScheme"
 
     /// Recomputes the static per-day detail the paired iPhone shows for the last 3 days, plus up to 30 older scored
     /// days that have none yet. Skipped entirely until an iPhone is paired (Mac-only users pay nothing).
@@ -348,9 +353,17 @@ final class AppModel: ObservableObject {
         let recent = Array(repo.days.suffix(3).map(\.day))
         let rescored = intelligence.takeRecomputedDays()
         let missing = ((try? await store.daysMissingSummaryDetail(deviceId: noopId)) ?? []).suffix(30)
-        for day in Array(Set(recent + missing).union(rescored)).sorted() {
+        // A display-zone change revises every scored day's zone minutes through the same summary path (#113).
+        let scheme = profile.zoneScheme.identity
+        let schemeChanged = UserDefaults.standard.string(forKey: Self.syncedZoneSchemeKey) != scheme
+        let all = schemeChanged ? Array(repo.estimates.keys) : []
+        var failed = false
+        for day in Array(Set(recent + missing + all).union(rescored)).sorted() {
             guard let detail = await SummaryDetailBuilder.build(day: day, repo: repo, profile: profile) else { continue }
-            try? await store.setSummaryDetail(deviceId: noopId, day: day, detail: detail)
+            do { try await store.setSummaryDetail(deviceId: noopId, day: day, detail: detail) } catch { failed = true }
+        }
+        if schemeChanged, !failed, profile.zoneScheme.identity == scheme {
+            UserDefaults.standard.set(scheme, forKey: Self.syncedZoneSchemeKey)
         }
 
         let nights = repo.sleepNeedNights
