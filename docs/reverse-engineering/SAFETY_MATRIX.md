@@ -56,7 +56,7 @@ what the strap reports (`LiveState.updateCharging`): CHARGING_ON/OFF (7/8) and B
 events, the 4.0 BATTERY_LEVEL charging flag, and the 5.0 event 3 charging bit (body byte 9 bit 0, CONFIRMED). The 5.0
 GET_BATTERY_PACK_INFO (151) reply never changes attachment or activity: its E02 failure shape is `unavailable`, SUCCESS
 is `answeredUndecoded`. A rising percentage only ever yields "charging likely" (never confirmed, never alerts).
-*Superseded detail: AGENTS.md §3 "BLE, charging and collection" is the current description.*
+*Superseded detail: see the [v1.3.0 collection observations](../archive/2026-12-03-runtime-reference.md) and the current BLEManager source.*
 Readings older than 10 minutes never trigger an alert. Disabled alerts still advance state (no backlog later).
 
 ## Alarm and haptic commands (verified 2026-11-02, fw 50.43.1.0)
