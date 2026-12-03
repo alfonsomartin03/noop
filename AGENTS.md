@@ -16,7 +16,7 @@ Single LLM-maintained entry point: rules, current state, routing and file index.
 - **NOOP**: local-only macOS companion for WHOOP 4.0/5.0 straps. Internal target/scheme/package prefix **Strand**; bundle `com.noopapp.noop`, product `NOOP.app`, v1.2.0 (5) on `main`. GitHub distributes the universal Mac DMG. The same source builds the iPhone companion through Xcode. `release/1.0` retains the v1.0.0 (3) Mac-only maintenance line. v0.2.0 (2) was the first pre-release.
 - 437 first-party files (tracked + non-ignored untracked, excluding this file). Size hotspots: `BLEManager.swift` ~2.0k lines, `SleepStager.swift` ~1.3k, `OnboardingWizard.swift` ~1.1k, `TrendSections.swift` ~0.9k — search, don't read whole.
 - Test methods (counts in files; pass results are in §8): WhoopProtocol 196, WhoopStore 141, StrandAnalytics 573, StrandImport 14, StrandSync 49, StrandDesign 40 (2 snapshot tests need `STRAND_SNAPSHOT_DIR`), hosted StrandTests 140 (8 env-gated renders: `NOOP_RENDER_TRENDS/OVERVIEW/HEALTH/SETTINGS/ACTIVITY=1`), Python whoop_re + reverse_engineer.
-- Strap research (#25 and #38–#48) is **closed**; outcomes + passive backlog in `docs/reverse-engineering/EVIDENCE_MATRIX.md` §8. Open: #49 functional-age follow-ups.
+- Strap research (#25 and #38–#48) is **closed**; outcomes + passive backlog in `docs/reverse-engineering/EVIDENCE_MATRIX.md` §8. Open: #120 workout-end detector fix (waiting on labels). #49 closed as superseded by the Fitness Scale (#114/#115).
 
 ## 2 · Architecture and routing
 
