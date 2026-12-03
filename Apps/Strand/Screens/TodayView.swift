@@ -8,7 +8,7 @@ import Foundation
 // MARK: - Today — the home dashboard
 //
 // A week strip plus four squares: Recovery, Sleep, Strain and live Heart rate. Each square shows the basics for the
-// picked day; tapping Recovery, Sleep or Strain opens its full breakdown in place (TodayDetailViews.swift).
+// picked day; tapping Recovery, Sleep or Strain opens its full breakdown in place.
 
 // Home dashboard: week strip, then the four squares; a tapped square swaps in its detail page under the same strip.
 struct TodayView: View {
