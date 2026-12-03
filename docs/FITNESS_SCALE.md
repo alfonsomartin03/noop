@@ -105,8 +105,10 @@ A reduced-input model (an input group missing for a user) may be shown only if i
   and entered profile values.
 - **Accepted inputs:** age, sex, body size, resting HR (candidate). **Candidates pending reference data:** lnRMSSD (raw and
   vs baseline), vigorous minutes. **Deferred:** steps (no complete days), walking/running time, workout-derived features.
-- **For #115:** build the versioned input/result types and the Health states (collecting data, incomplete, stale,
-  unsupported) on `FitnessScaleInputs`; show contributors and coverage; no score, percentile or history until §6 passes.
+- **#115 (implemented 2026-12-03):** `FitnessScale` (`fitness-scale-v1`) result states — collecting data, incomplete,
+  stale (newest night > 3 days), unsupported (< 18), awaiting validation — with contributors, coverage and the data
+  window, shown as the Health hero. `score` is always nil while `numericRelease` is false. `ProfileStore` now records
+  whether sex, height and weight were entered (and when); fallbacks feed nothing.
 
 ## Sources
 

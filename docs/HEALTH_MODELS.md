@@ -40,7 +40,7 @@ No subset of NOOP's inputs (age, sex, height, weight, sleep-derived HR/HRV, resp
 
 Issue #16 re-review: still unavailable. The VO₂max estimate below is a *fitness* measure, not biological age, and no fitness-age mapping is shown because the published age/sex reference medians (HUNT) and waist/activity inputs are not in NOOP; the hero keeps its unavailable state.
 
-> **Replacement planned:** the Fitness Scale (#114 spec in [FITNESS_SCALE.md](FITNESS_SCALE.md), Health page in #115) will replace functional age once its gate passes; this section stays as the #49 record.
+> **Replaced on the Health page (#115, 2026-12-03):** the hero now shows the Fitness Scale ([FITNESS_SCALE.md](FITNESS_SCALE.md)): inputs, coverage and state, no number until its validation gate passes. Functional age is no longer shown; this section and its analytics stay as the #49 record.
 
 ## Functional age and pace (issue #49, `noop-functional-age-v1-groups`, shown on the Health page, **experimental**)
 

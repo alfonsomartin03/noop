@@ -4,7 +4,7 @@ import StrandDesign
 import StrandAnalytics
 import WhoopStore
 
-// Health (issue #14): biological age / healthspan, the Health Monitor (five nightly vitals against personal ranges) and
+// Health (issue #14): the Fitness Scale (#115), the Health Monitor (five nightly vitals against personal ranges) and
 // the Stress Monitor (heart-rate activation timeline). Analytics live in `HealthMonitor.swift`; methods and research are
 // in docs/HEALTH_MODELS.md. Values are wellness observations, never diagnoses.
 
@@ -15,9 +15,9 @@ struct HealthPageView: View {
     @State private var detail: HealthMetricReading?
 
     var body: some View {
-        ScreenScaffold(title: "Health", subtitle: "Healthspan, vital signs and heart-rate activation, from your own data.", spacing: 28) {
+        ScreenScaffold(title: "Health", subtitle: "Fitness, vital signs and heart-rate activation, from your own data.", spacing: 28) {
             ConnectionStrip()
-            AgeHero(profile: profile)
+            FitnessHero(profile: profile)
             VO2MaxCard()
             monitor
             ActivationSection()
@@ -70,40 +70,39 @@ private struct MetricDetailItem: Identifiable {
     var id: String { reading.metric.rawValue }
 }
 
-// MARK: - Age hero
+// MARK: - Fitness Scale hero
 
-/// Functional age (#49, `FunctionalAge` `noop-functional-age-v1-groups`): an experimental hazard-equivalent estimate from
-/// resting heart rate, sleep duration and a measured VO₂max, one contributor per group. Not lab biological age (shown as
-/// unavailable separately). Without every input it shows what is missing, never a number.
-private struct AgeHero: View {
+/// Fitness Scale (#115 on the #114 contract, `FitnessScale` `fitness-scale-v1`). Shows the state, contributors, coverage and
+/// data window. No number until the score passes validation against lab-measured VO₂max (docs/FITNESS_SCALE.md).
+private struct FitnessHero: View {
     @EnvironmentObject var repo: Repository
     @ObservedObject var profile: ProfileStore
-    @State private var summary: FunctionalAgeSnapshot.Summary?
+    @State private var result: FitnessScale.Result?
+    @State private var loaded = false
 
     private var taskKey: String {
-        "\(repo.dataVersion)-\(repo.estimates.count)-\(repo.official.count)-\(profile.birthDate?.timeIntervalSince1970 ?? 0)-"
-            + "\(profile.measuredVO2 ?? 0)-\(profile.measuredVO2Date.timeIntervalSince1970)-\(Repository.dayString(Date()))"
+        let p = profile.fitnessProfile()
+        return "\(repo.dataVersion)-\(repo.estimates.count)-\(p.ageYears.map { Int($0) } ?? -1)-\(p.sex ?? "")-"
+            + "\(p.heightCm ?? 0)-\(p.weightKg ?? 0)-\(Repository.dayString(Date()))"
     }
 
     var body: some View {
-        FunctionalAgeHeroCard(summary: summary,
-                              chronological: profile.birthDate.flatMap { FunctionalAge.chronologicalAge(birth: $0, asOf: Date()) })
+        FitnessScaleHeroCard(result: result, loaded: loaded)
             .task(id: taskKey) {
-                let days = repo.functionalAgeDays()
-                let birth = profile.birthDate, vo2 = profile.measuredVO2Input
-                summary = await Task.detached(priority: .userInitiated) {
-                    FunctionalAgeSnapshot.summarize(days: days, birth: birth, asOf: Date(), calendar: .current, measuredVO2: vo2)
+                let days = await repo.fitnessScaleDays()
+                let p = profile.fitnessProfile(), today = Repository.dayString(Date())
+                result = await Task.detached(priority: .userInitiated) {
+                    FitnessScale.evaluate(days: days, profile: p, asOfDay: today)
                 }.value
+                loaded = true
             }
     }
 }
 
-/// The hero's content from a summary (no data loading), so render checks can draw every state from synthetic input.
-struct FunctionalAgeHeroCard: View {
-    let summary: FunctionalAgeSnapshot.Summary?
-    let chronological: Double?
-    /// Open by default: the list is what the wearer acts on while the estimate is calibrating.
-    @State private var expanded = true
+/// The hero's content from a result (no data loading), so render checks can draw every state from synthetic input.
+struct FitnessScaleHeroCard: View {
+    let result: FitnessScale.Result?
+    var loaded = true
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -125,141 +124,97 @@ struct FunctionalAgeHeroCard: View {
         AgeOrb()
             .frame(width: size, height: size)
             .overlay {
-                // A soft dark disc behind the number keeps white text readable on the bright orb.
                 Circle().fill(Color(red: 0.01, green: 0.20, blue: 0.16).opacity(0.55)).padding(size * 0.2).blur(radius: 6)
                 VStack(spacing: 2) {
-                    Text(orbValue).font(StrandFont.number(size * 0.29, weight: .bold)).foregroundStyle(.white)
-                    Text(summary?.current == nil ? "calibrating" : "functional age")
-                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                    Text("—").font(StrandFont.number(size * 0.29, weight: .bold)).foregroundStyle(.white)
+                    Text(stateWord).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
                 }
+                .padding(.horizontal, size * 0.18)
                 .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
             }
             .accessibilityHidden(true)
     }
 
-    private var details: some View {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
-                        Text("Functional age").font(StrandFont.title2).foregroundStyle(.white).fixedSize()
-                        Text("Experimental").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.white)
-                            .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(Capsule().fill(.white.opacity(0.18)))
-                    }
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .top, spacing: 18) { facts }
-                        VStack(alignment: .leading, spacing: 10) { facts }
-                    }
-                    if let c = summary?.current {
-                        contributors(c)
-                    } else {
-                        missing
-                    }
-                    Text("A hazard-equivalent age from published associations, combined one per group (a NOOP simplification). Not biological age: lab biological age (blood tests) isn't available in NOOP. Model \(FunctionalAge.modelVersion).")
-                        .font(StrandFont.footnote).foregroundStyle(.white.opacity(0.72)).fixedSize(horizontal: false, vertical: true)
-                }
-    }
-
-    private var orbValue: String {
-        guard let c = summary?.current else { return "—" }
-        return FunctionalAge.display(c).age
-    }
-
-    @ViewBuilder private var facts: some View {
-        fact("Chronological age", chronological.map { String(format: "%.1f", $0) } ?? "Not set",
-             chronological == nil ? "add your birth date in Settings" : "from your birth date")
-        if let c = summary?.current {
-            let d = FunctionalAge.display(c)
-            if !d.floored {
-                fact("Difference", Self.signedYears(c.totalImpact), c.totalImpact <= 0 ? "younger than your age" : "older than your age")
-            } else if let bound = d.difference {
-                fact("Difference", Self.signedYears(bound) + " or more", "younger than your age")
-            } else {
-                fact("Difference", "—", "functional age shown from 18")
-            }
+    private var stateWord: String {
+        guard let r = result else { return loaded ? "unavailable" : "loading" }
+        switch r.state {
+        case .unsupported: return "unsupported"
+        case .collecting: return "collecting data"
+        case .incomplete: return "incomplete"
+        case .stale: return "out of date"
+        case .awaitingValidation: return "not validated"
         }
-        fact("Pace of aging", summary?.pace.map(Self.paceText) ?? "—",
-             summary?.pace == nil ? "needs the full model" : "years per year, projected 6 months")
     }
 
-    private func contributors(_ c: FunctionalAge.Estimate) -> some View {
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("Fitness Scale").font(StrandFont.title2).foregroundStyle(.white).fixedSize()
+                Text("No score yet").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(Capsule().fill(.white.opacity(0.18)))
+            }
+            if let r = result {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 18) { facts(r) }
+                    VStack(alignment: .leading, spacing: 10) { facts(r) }
+                }
+                if case .unsupported(let why) = r.state {
+                    Text(why).font(StrandFont.caption).foregroundStyle(.white.opacity(0.9))
+                } else {
+                    contributors(r, role: .accepted, title: "Inputs")
+                    contributors(r, role: .candidate, title: "Being evaluated")
+                }
+            } else if !loaded {
+                ProgressView().controlSize(.small).tint(.white)
+            }
+            Text("Cardiorespiratory fitness from your profile, activity and recovery. A score appears only after it is checked against lab-measured VO₂max; until then NOOP shows what it would use. Model \(FitnessScale.version), inputs \(FitnessScaleInputs.version).")
+                .font(StrandFont.footnote).foregroundStyle(.white.opacity(0.72)).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private func facts(_ r: FitnessScale.Result) -> some View {
+        fact("Data window", "\(Self.short(r.windowStart)) – \(Self.short(r.windowEnd))", "\(FitnessScaleInputs.windowDays) days before today")
+        let accepted = r.contributors.filter { $0.role == .accepted }
+        fact("Inputs ready", accepted.isEmpty ? "—" : "\(accepted.filter { $0.value != nil }.count) of \(accepted.count)",
+             r.missing.isEmpty ? "all accepted inputs" : "\(r.missing.count) missing")
+        fact("Newest night", r.newestNight.map(Self.short) ?? "—", r.state == .stale ? "older than \(FitnessScale.staleAfterDays) days" : "nightly values")
+    }
+
+    private func contributors(_ r: FitnessScale.Result, role: FitnessScale.Role, title: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("What moves it").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-            ForEach(c.impacts, id: \.group) { i in
+            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+            ForEach(r.contributors.filter { $0.role == role }, id: \.feature) { c in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(i.contributor.label).font(StrandFont.caption).foregroundStyle(.white.opacity(0.9))
-                            Text(Self.valueText(i)).font(StrandFont.caption).foregroundStyle(.white.opacity(0.7))
-                        }
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(i.contributor.label).font(StrandFont.caption).foregroundStyle(.white.opacity(0.9))
-                            Text(Self.valueText(i)).font(StrandFont.caption).foregroundStyle(.white.opacity(0.7))
-                        }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: c.value == nil ? "circle.dashed" : "checkmark.circle.fill")
+                        .font(.system(size: 11)).foregroundStyle(.white.opacity(c.value == nil ? 0.6 : 0.9))
+                    Text(FitnessScale.label(c.feature)).font(StrandFont.caption).foregroundStyle(.white.opacity(0.9))
                     Spacer(minLength: 8)
-                    Text(Self.signedYears(i.years) + (i.clipped ? " (limit)" : ""))
-                        .font(StrandFont.number(13, weight: .semibold)).foregroundStyle(.white)
-                        .fixedSize()
+                    Text(FitnessScale.valueText(c) ?? (c.reason ?? "missing"))
+                        .font(c.value == nil ? StrandFont.caption : StrandFont.number(13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(c.value == nil ? 0.7 : 1))
+                    if let n = c.validDays, let need = c.requiredDays, c.value != nil {
+                        Text("\(n) \(c.feature == .vigorousMinPerDay ? "days" : "nights")").font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.6))
+                            .accessibilityLabel("from \(n) days, \(need) needed")
+                    }
                 }
                 .accessibilityElement(children: .combine)
             }
-            Text("From the last \(FunctionalAgeSnapshot.longWindowDays) days; pace compares your recent \(FunctionalAgeSnapshot.shortWindowDays)-day stretches (averaged over \(FunctionalAgeSnapshot.paceSmoothingWeeks) weeks), held for 6 months. A projection for interest, not a prediction.")
-                .font(StrandFont.footnote).foregroundStyle(.white.opacity(0.72)).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: 460, alignment: .leading)
     }
 
-    @ViewBuilder private var missing: some View {
-        if let s = summary, !s.reasons.isEmpty {
-            DisclosureGroup(isExpanded: $expanded) {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(s.reasons, id: \.self) { m in
-                        Label(m, systemImage: "circle.dashed").font(StrandFont.caption).foregroundStyle(.white.opacity(0.9))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .padding(.top, 4)
-            } label: {
-                Text("What it still needs (\(s.reasons.count))").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-            }
-            .tint(.white)
-        } else if summary == nil {
-            ProgressView().controlSize(.small).tint(.white)
-        }
-    }
-
     private var accessibilitySummary: String {
-        guard let c = summary?.current else {
-            return "Functional age: calibrating. \(summary?.reasons.count ?? 0) inputs still needed."
-        }
-        let pace = summary?.pace.map { ", pace of aging \(Self.paceText($0)) years per year" } ?? ""
-        let d = FunctionalAge.display(c)
-        let diff = d.floored ? (d.difference.map { "at least \(Self.signedYears($0)) against your age" } ?? "shown from 18")
-                             : "\(Self.signedYears(c.totalImpact)) against your age"
-        return "Functional age \(d.floored ? "under 18" : d.age), \(diff)\(pace). Experimental."
+        guard let r = result else { return "Fitness Scale: \(stateWord)." }
+        let ready = r.contributors.filter { $0.role == .accepted && $0.value != nil }.count
+        return "Fitness Scale, no score yet: \(stateWord). \(ready) of \(r.contributors.filter { $0.role == .accepted }.count) inputs ready."
     }
 
-    static func signedYears(_ y: Double) -> String {
-        let r = (y * 10).rounded() / 10
-        return r == 0 ? "±0.0 y" : String(format: "%@%.1f y", r > 0 ? "+" : "−", abs(r))
-    }
-
-    /// Raw pace is kept in the model; the display rounds and marks values outside 0–3× instead of showing extremes.
-    static func paceText(_ p: Double) -> String {
-        if p < 0 { return "< 0×" }
-        if p > 3 { return "> 3×" }
-        return String(format: "%.1f×", p)
-    }
-
-    static func valueText(_ i: FunctionalAge.ContributorImpact) -> String {
-        switch i.contributor {
-        case .restingHR: return String(format: "%.0f bpm", i.value)
-        case .sleepDuration: return String(format: "%.1f h/night", i.value)
-        case .vo2max: return String(format: "%.1f ml/kg/min", i.value)
-        case .steps: return String(format: "%.0f steps/day", i.value)
-        default: return String(format: "%.1f", i.value)
-        }
+    static func short(_ day: String) -> String {
+        guard let d = TrendWindow.date(day) else { return day }
+        let f = DateFormatter(); f.locale = .autoupdatingCurrent; f.timeZone = TimeZone(secondsFromGMT: 0); f.setLocalizedDateFormatFromTemplate("MMMd")
+        return f.string(from: d)
     }
 
     private func fact(_ title: String, _ value: String, _ caption: String) -> some View {
