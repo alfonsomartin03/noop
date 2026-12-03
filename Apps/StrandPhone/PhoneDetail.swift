@@ -6,7 +6,8 @@ import StrandDesign
 /// Recovery / Sleep / Strain detail pages (like the WHOOP app's), built only from static daily summaries the Mac sent:
 /// numbers per day, the day's workouts, and averages of earlier days computed on the phone. No samples or curves
 /// (owner display rule, 2026-11-27). Missing values show "—", never 0.
-enum PhoneDetailKind: String, Identifiable { case recovery, sleep, strain; var id: String { rawValue } }
+/// Same names and order as the Mac's domains.
+enum PhoneDetailKind: String, Identifiable, Hashable { case recovery, sleep, strain; var id: String { rawValue } }
 
 struct PhoneDetailView: View {
     let kind: PhoneDetailKind
@@ -18,29 +19,35 @@ struct PhoneDetailView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    switch kind {
-                    case .recovery: recovery
-                    case .sleep: sleep
-                    case .strain: strain
-                    }
-                    Text("Scored on your Mac \(Date(timeIntervalSince1970: TimeInterval(summary.changedAt)).formatted(date: .abbreviated, time: .shortened)).")
-                        .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
-                        .frame(maxWidth: .infinity)
-                }
-                .padding(16)
-            }
-            .background(StrandPalette.surfaceBase.ignoresSafeArea())
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            page(kind)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+                // Same day, another domain (Recovery → its night's Sleep): pushed, so Back returns to the same day.
+                .navigationDestination(for: PhoneDetailKind.self) { page($0) }
         }
     }
 
-    private var title: String {
+    private func page(_ k: PhoneDetailKind) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                switch k {
+                case .recovery: recovery
+                case .sleep: sleep
+                case .strain: strain
+                }
+                Text("Scored on your Mac \(Date(timeIntervalSince1970: TimeInterval(summary.changedAt)).formatted(date: .abbreviated, time: .shortened)).")
+                    .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
+                    .frame(maxWidth: .infinity)
+            }
+            .padding(16)
+        }
+        .background(StrandPalette.surfaceBase.ignoresSafeArea())
+        .navigationTitle(title(k))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func title(_ k: PhoneDetailKind) -> String {
         let d = ScoreHistory.noon(summary.day).map { $0.formatted(.dateTime.weekday(.wide).day().month(.abbreviated)) } ?? summary.day
-        switch kind {
+        switch k {
         case .recovery: return "Recovery · \(d)"
         case .sleep: return "Sleep · \(d)"
         case .strain: return "Strain · \(d)"

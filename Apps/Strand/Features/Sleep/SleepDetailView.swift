@@ -11,7 +11,6 @@ struct SleepDetailView: View {
     @EnvironmentObject var profile: ProfileStore
     let day: DailyMetric?
     let days: [DailyMetric]
-    let back: () -> Void
 
     @State private var sessions: [CachedSleepSession] = []
     @State private var need: SleepNeed.Summary?
@@ -53,7 +52,6 @@ struct SleepDetailView: View {
         let asleep = d?.totalSleepMin
         let tint = StrandPalette.sleepLight
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-            DetailHeader(title: "Sleep", tint: tint, back: back)
             HeroCard {
                 ProgressRing(fraction: goal.map { min(1, $0.asleep / max($0.minutes, 1)) } ?? 0, tint: tint, lineWidth: 16) {
                     VStack(spacing: 2) {
@@ -81,7 +79,6 @@ struct SleepDetailView: View {
                     }
                 }
             }
-            if !key.isEmpty { SleepPlanRow(day: key) }
             nightTimeline
             DetailGrid {
                 let c = consistency

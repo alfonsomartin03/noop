@@ -4,13 +4,10 @@ import StrandAnalytics
 import WhoopStore
 import WhoopProtocol
 
-// MARK: - Today detail pages
+// MARK: - Day detail building blocks
 //
-// Tapping Recovery, Sleep or Strain on Today opens one of these in place (the week strip stays above, so the
-// picked day can change while reading). Everything is computed from stored data for that day; a number we cannot
-// measure shows "—" with a plain note instead of an invented value.
-
-enum TodayDetail: Hashable { case recovery, sleep, strain }
+// Shared by the Recovery, Sleep and Strain day pages. Everything is computed from stored data for that day; a number we
+// cannot measure shows "—" with a plain note instead of an invented value.
 
 // MARK: Day helpers
 
@@ -45,30 +42,6 @@ enum DayMath {
 }
 
 // MARK: Building blocks
-
-/// Back button + title row at the top of a detail page.
-struct DetailHeader: View {
-    let title: String
-    let tint: Color
-    let back: () -> Void
-    var body: some View {
-        HStack(spacing: 12) {
-            Button(action: back) {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left").font(.system(size: 12, weight: .bold))
-                    Text("Today").font(.system(size: 13, weight: .semibold))
-                }
-                .foregroundStyle(StrandPalette.accentInk)
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(StrandPalette.accentMuted, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            Text(title).font(.system(size: 22, weight: .bold)).foregroundStyle(StrandPalette.textPrimary)
-            Circle().fill(tint).frame(width: 9, height: 9).shadow(color: tint.opacity(0.8), radius: 5)
-            Spacer()
-        }
-    }
-}
 
 /// One metric tile: label, big value, optional comparison line and a small trend.
 struct DetailTile: View {

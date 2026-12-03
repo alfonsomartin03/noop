@@ -538,32 +538,6 @@ enum SoftAxis {
     }
 }
 
-// MARK: Tab switcher
-
-/// Sleep, Vitals and Activity each hold a trend page and the screen they always had. Same control, same place in each.
-struct TrendTabSwitcher<Trends: View, Detail: View>: View {
-    let storageKey: String
-    let detailTitle: String
-    @ViewBuilder var trends: () -> Trends
-    @ViewBuilder var detail: () -> Detail
-    @AppStorage private var showDetail: Bool
-
-    init(storageKey: String, detailTitle: String, @ViewBuilder trends: @escaping () -> Trends, @ViewBuilder detail: @escaping () -> Detail) {
-        self.storageKey = storageKey; self.detailTitle = detailTitle; self.trends = trends; self.detail = detail
-        _showDetail = AppStorage(wrappedValue: false, storageKey)
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            SegmentedPillControl([false, true], selection: $showDetail, title: "View", controlSize: .small) { $0 ? detailTitle : "Trends" }
-            .padding(.horizontal, NoopMetrics.screenPadding).padding(.top, 2).padding(.bottom, 4)
-            .frame(maxWidth: NoopMetrics.contentMaxWidth, alignment: .leading)
-            .frame(maxWidth: .infinity)
-            if showDetail { detail() } else { trends() }
-        }
-    }
-}
-
 // MARK: Layouts
 
 /// Children of equal width and equal height: all in one row while each keeps `minWidth`, else `fallbackColumns` to a row.

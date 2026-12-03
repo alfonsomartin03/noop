@@ -9,39 +9,37 @@ import WhoopStore
 // in docs/HEALTH_MODELS.md. Values are wellness observations, never diagnoses.
 
 struct HealthPageView: View {
-    @EnvironmentObject var repo: Repository
     @EnvironmentObject var profile: ProfileStore
-    @State private var summary: HealthMonitorSummary?
-    @State private var detail: HealthMetricReading?
 
     var body: some View {
         ScreenScaffold(title: "Health", subtitle: "Fitness, vital signs and heart-rate activation, from your own data.", spacing: 28) {
             ConnectionStrip()
             FitnessHero(profile: profile)
             VO2MaxCard()
-            monitor
+            HealthMonitorSection()
             ActivationSection()
             Text("NOOP describes your measurements against your own history. Personal ranges aren't clinical normal ranges, and nothing here is a diagnosis. If you feel unwell, talk to a clinician.")
                 .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary).fixedSize(horizontal: false, vertical: true)
         }
-        .task(id: "\(repo.dataVersion)-\(repo.estimates.count)-\(repo.official.count)-\(Repository.dayString(Date()))") {
-            let inputs = await repo.healthInputs()
-            let today = Repository.dayString(Date())
-            summary = await Task.detached(priority: .userInitiated) {
-                HealthMonitor.summary(noop: inputs.noop, imported: inputs.imported, today: today)
-            }.value
-        }
-        .sheet(item: Binding(get: { detail.map(MetricDetailItem.init) }, set: { detail = $0?.reading })) {
-            HealthMetricDetail(reading: $0.reading)
-        }
     }
+}
 
-    // MARK: Health Monitor
+// MARK: Health Monitor
 
-    @ViewBuilder private var monitor: some View {
+/// Resting HR, HRV, respiratory rate, SpO₂ and skin-temperature change against causal personal ranges. `asOf` nil = today
+/// (Health page); a day = that morning as it would have read then (Recovery page): `HealthMonitor` only reads nights on or
+/// before it, and a value older than the stale limit is shown as stale, never as normal.
+struct HealthMonitorSection: View {
+    @EnvironmentObject var repo: Repository
+    var asOf: String? = nil
+    var title = "Health Monitor"
+    @State private var summary: HealthMonitorSummary?
+    @State private var detail: HealthMetricReading?
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Health Monitor").font(StrandFont.title2).foregroundStyle(StrandPalette.textPrimary)
+                Text(title).font(StrandFont.title2).foregroundStyle(StrandPalette.textPrimary)
                 Spacer()
                 if let s = summary {
                     Text(s.headline).font(StrandFont.caption).foregroundStyle(s.deviations.isEmpty ? StrandPalette.textSecondary : StrandPalette.statusWarningInk)
@@ -61,6 +59,19 @@ struct HealthPageView: View {
             } else {
                 ProgressView().controlSize(.small)
             }
+        }
+        .id("health-monitor")
+        .task(id: "\(repo.dataVersion)-\(repo.estimates.count)-\(repo.official.count)-\(asOf ?? Repository.dayString(Date()))") {
+            let inputs = await repo.healthInputs()
+            let day = asOf ?? Repository.dayString(Date())
+            let s = await Task.detached(priority: .userInitiated) {
+                HealthMonitor.summary(noop: inputs.noop, imported: inputs.imported, today: day)
+            }.value
+            guard !Task.isCancelled else { return }
+            summary = s
+        }
+        .sheet(item: Binding(get: { detail.map(MetricDetailItem.init) }, set: { detail = $0?.reading })) {
+            HealthMetricDetail(reading: $0.reading)
         }
     }
 }

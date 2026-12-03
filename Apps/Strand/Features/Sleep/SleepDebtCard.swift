@@ -3,7 +3,7 @@ import Charts
 import StrandDesign
 import StrandAnalytics
 
-// Sleep debt in two sizes: a tappable card (Sleep, Alarms) and the backlog graph (Trends ▸ Sleep). Both show the values
+// Sleep debt in two sizes: a tappable card (Sleep ▸ Tonight, Alarms) and the backlog graph (Sleep ▸ Trends). Both show the values
 // `SleepNeed.debtHistory` gives for each day.
 
 /// Change in debt, as an arrow and a duration. Up (more debt) is the state to notice.
@@ -26,7 +26,7 @@ struct SleepDebtChange: View {
     }
 }
 
-/// Debt, change and a small trend. Opens the graph in Trends.
+/// Debt, change and a small trend. Opens the graph in Sleep ▸ Trends.
 struct SleepDebtCard: View {
     @EnvironmentObject var repo: Repository
     @EnvironmentObject var profile: ProfileStore
@@ -50,8 +50,7 @@ struct SleepDebtCard: View {
         // The latest unbroken run: a day without an estimate is never drawn as a value.
         let trend = Array(points.reversed().prefix { $0.debtMin != nil }.reversed().compactMap(\.debtMin))
         return Button {
-            Self.showTrends()
-            navigate(.trends)
+            navigate(.sleepTrends)
         } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -78,13 +77,7 @@ struct SleepDebtCard: View {
             .strandSurface(cornerRadius: NoopMetrics.cardRadius)
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Opens Trends")
-    }
-
-    /// Makes Trends open on Sleep ▸ Trends, where the graph is.
-    static func showTrends(_ defaults: UserDefaults = .standard) {
-        defaults.set(TrendsHub.Seg.sleep.rawValue, forKey: "noop.trends.segment")
-        defaults.set(false, forKey: "noop.trends.sleep.detail")
+        .accessibilityHint("Opens Sleep trends")
     }
 }
 

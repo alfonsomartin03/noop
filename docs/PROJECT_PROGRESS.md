@@ -10,7 +10,7 @@ NOOP is an independent macOS companion for WHOOP straps. It works locally on the
 
 - **Connect and collect:** NOOP can pair with supported WHOOP 4.0 and 5.0 straps, receive live readings, and download stored history over Bluetooth.
 - **Keep data on the Mac:** readings and computed results are stored in a local database. Users can import a WHOOP export and make or restore a database backup.
-- **Review daily and historical information:** Overview and Trends show sleep, recovery, strain, heart rate, and other recorded measurements, with details about missing data and where values came from.
+- **Review daily and historical information:** Today and the Recovery, Sleep and Strain pages (each with Day and Trends) show sleep, recovery, strain, heart rate, and other recorded measurements, with details about missing data and where values came from.
 - **Get context from your own records:** Health views compare selected measurements with personal history; Highlights call out notable days and streaks. Optional morning and evening check-ins can be compared with later measurements. These features describe patterns in a person's data, not causes or diagnoses.
 - **See device status:** the app presents live heart rate and battery information. Battery and charging details depend on what the strap reports and may be unavailable on some devices or firmware.
 - **Use alarms:** NOOP includes alarm scheduling, smart-wake logic, delivery tracking, and alarm history. The logic has been tested in software; the complete alarm and vibration experience has not been confirmed across real strap and Mac sleep conditions.

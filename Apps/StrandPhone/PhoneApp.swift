@@ -241,9 +241,10 @@ struct PhoneHomeView: View {
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(Self.greeting()).font(.system(size: 30, weight: .bold)).foregroundStyle(StrandPalette.textPrimary)
-                Text(Date().formatted(.dateTime.weekday(.wide).day().month(.wide)))
-                    .font(.system(size: 15)).foregroundStyle(StrandPalette.textSecondary)
+                // Same heading as the Mac's Today: the page name, then the day the cards show.
+                Text("Today").font(.system(size: 30, weight: .bold)).foregroundStyle(StrandPalette.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                Text(headerDate).font(.system(size: 15)).foregroundStyle(StrandPalette.textSecondary)
             }
             Spacer()
             Button { showSettings = true } label: {
@@ -332,14 +333,20 @@ struct PhoneHomeView: View {
         return "about \(ByteCountFormatter.string(fromByteCount: Int64(p.estimatedBytes), countStyle: .file))"
     }
 
+    /// The picked day, said plainly when it is not today (as on the Mac).
+    private var headerDate: String {
+        let long = ScoreHistory.noon(activeDay).map { $0.formatted(.dateTime.weekday(.wide).day().month(.wide)) } ?? activeDay
+        return activeDay == PhoneWeekStrip.string(Date()) ? long : "Showing \(long)"
+    }
+
     /// Names the day on screen whenever it isn't a finished, current day: older, in progress, or without scores.
     private var dayNote: String? {
         let today = PhoneWeekStrip.string(Date())
         let name = ScoreHistory.noon(activeDay).map { $0.formatted(.dateTime.weekday(.wide).day().month(.wide)) } ?? activeDay
         if active == nil { return "\(name): not scored by your Mac yet" }
         if activeDay == today { return "Today so far, as of the Mac's last scoring" }
-        if selectedDay == nil { return "Latest scores are from \(name)" }
-        return name
+        if selectedDay == nil { return "Latest scored day" }
+        return nil   // the heading already names a picked day
     }
 
     // MARK: score cards (same layout language as the Mac's Overview)
@@ -406,7 +413,9 @@ struct PhoneHomeView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(v.map(Self.strainWord) ?? "No data")
                         .font(.system(size: 22, weight: .bold)).foregroundStyle(StrandPalette.scoreInk(tint))
-                    chip("Workouts", active?.values["exerciseCount"].map { "\(Int($0))" }, StrandPalette.metricAmber)
+                    // The Mac card's two chips: active time (Zone 2+) and energy, from the Mac's day summary.
+                    chip("Active", active?.values["activeMin"].map(Self.hm), StrandPalette.statusPositive)
+                    chip("Energy", active?.values["kcal"].map { "\(Int($0.rounded())) kcal" }, StrandPalette.metricAmber)
                 }
             }
         }
@@ -425,7 +434,11 @@ struct PhoneHomeView: View {
         .accessibilityElement(children: .combine)
     }
 
-    static func hm(_ minutes: Double) -> String { "\(Int(minutes) / 60)h \(Int(minutes) % 60)m" }
+    /// "7h 36m", or "30m" under an hour, as on the Mac.
+    static func hm(_ minutes: Double) -> String {
+        let m = Int(minutes.rounded())
+        return m >= 60 ? "\(m / 60)h \(m % 60)m" : "\(m)m"
+    }
 
     static func strainWord(_ v: Double) -> String {
         switch v {
@@ -433,14 +446,6 @@ struct PhoneHomeView: View {
         case ..<10: return "Moderate load"
         case ..<14: return "Strenuous"
         default:    return "All out"
-        }
-    }
-
-    static func greeting(_ now: Date = Date()) -> String {
-        switch Calendar.current.component(.hour, from: now) {
-        case 5..<12: return "Good morning"
-        case 12..<18: return "Good afternoon"
-        default: return "Good evening"
         }
     }
 

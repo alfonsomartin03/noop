@@ -2,28 +2,9 @@ import SwiftUI
 import AppKit
 import StrandDesign
 
-/// The five primary destinations (Cmd-1…5 in this order). Everything else is reached from a card (detail view / sheet) or a segment.
-enum NavItem: String, CaseIterable, Identifiable, Hashable {
-    case overview = "Overview"
-    case trends = "Trends"
-    case health = "Health"
-    case alarms = "Alarms"
-    case settings = "Settings"
-
-    var id: String { rawValue }
-    var icon: String {
-        switch self {
-        case .overview: return "square.grid.2x2.fill"
-        case .trends: return "chart.xyaxis.line"
-        case .health: return "heart.text.square.fill"
-        case .alarms: return "alarm.fill"
-        case .settings: return "gearshape.fill"
-        }
-    }
-}
-
-/// Where a card can send the user: a primary tab, or the live-strap sheet (a contextual detail, not a destination).
-enum NavTarget { case overview, trends, health, alarms, settings, live }
+/// Where a card can send the user. Most views use `AppRouter` directly; this closure stays for the few small views
+/// that only need the live-strap sheet or Settings.
+enum NavTarget { case today, settings, live, alarms, sleepTrends }
 
 private struct NavigateKey: EnvironmentKey {
     static let defaultValue: (NavTarget) -> Void = { _ in }
@@ -35,51 +16,141 @@ extension EnvironmentValues {
     }
 }
 
-// Shell: one persistent content area with a floating pill. It observes no model object, so neither ~1 Hz strap updates
-// nor repository refreshes redraw the whole window; each screen and the battery badge subscribe to what they show.
-// AppModel loads the repository at launch.
+/// The pill's four destinations, in order (⌘1–4).
+enum NavItem: CaseIterable, Identifiable, Hashable {
+    case today, recovery, sleep, strain
+    var id: Self { self }
+    var screen: Screen {
+        switch self {
+        case .today: return .today
+        case .recovery: return .domain(.recovery)
+        case .sleep: return .domain(.sleep)
+        case .strain: return .domain(.strain)
+        }
+    }
+    var title: String { screen.title }
+    var icon: String {
+        switch self {
+        case .today: return "square.grid.2x2.fill"
+        case .recovery: return Domain.recovery.icon
+        case .sleep: return Domain.sleep.icon
+        case .strain: return Domain.strain.icon
+        }
+    }
+}
+
+// Shell: one persistent content area with a top bar (Back, battery, Settings gear) and a floating pill. It observes
+// only the router, so ~1 Hz strap updates and repository refreshes never redraw the whole window; each page and the
+// battery badge subscribe to what they show. AppModel loads the repository at launch.
 struct RootView: View {
-    @State private var selection: NavItem = LaunchMode.fixtureTab.flatMap { NavItem(rawValue: $0.capitalized) } ?? .overview
-    @State private var showLive = LaunchMode.fixtureLiveSheet
+    @StateObject private var router: AppRouter
+
+    init() {
+        let start = AppRouter.fixtureStart()
+        let r = AppRouter(start.0)
+        r.alarmsShown = start.alarms
+        r.liveShown = start.live
+        _router = StateObject(wrappedValue: r)
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            content
-                .id(selection)
-                .transition(.opacity)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(StrandPalette.surfaceBase.ignoresSafeArea())
-                // Reserve room under scrolling content so the pill never covers the last card.
-                .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 84) }
-                .overlay(alignment: .topTrailing) {
-                    BatteryBadge { selection = .settings }.padding(.top, 14).padding(.trailing, 20)
-                }
-            FloatingNav(selection: $selection)
+            VStack(spacing: 0) {
+                TopBar()
+                content
+                    .id(router.location.screen)
+                    .transition(.opacity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(StrandPalette.surfaceBase.ignoresSafeArea())
+            // Reserve room under scrolling content so the pill never covers the last card.
+            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 84) }
+            FloatingNav()
                 .padding(.bottom, 18)
         }
-        .animation(StrandMotion.respecting(.easeOut(duration: 0.2)), value: selection)
+        .animation(StrandMotion.respecting(.easeOut(duration: 0.2)), value: router.location.screen)
         .tint(StrandPalette.accentInk)
-        .environment(\.navigate) { target in
+        .environmentObject(router)
+        .environment(\.navigate) { [router] target in
             switch target {
-            case .overview: selection = .overview
-            case .trends: selection = .trends
-            case .health: selection = .health
-            case .alarms: selection = .alarms
-            case .settings: selection = .settings
-            case .live: showLive = true
+            case .today: router.select(.today)
+            case .settings: router.open(.settings)
+            case .live: router.showLive()
+            case .alarms: router.showAlarms()
+            case .sleepTrends: router.open(.domain(.sleep), mode: .trends)
             }
         }
-        .sheet(isPresented: $showLive) { LiveSheet { showLive = false } }
+        .sheet(isPresented: $router.liveShown) { LiveSheet { router.liveShown = false } }
+        .sheet(isPresented: $router.alarmsShown) {
+            AlarmsSheet { router.alarmsShown = false }.environmentObject(router)
+        }
     }
 
     @ViewBuilder private var content: some View {
-        switch selection {
-        case .overview: TodayView()
-        case .trends: TrendsHub()
+        switch router.location.screen {
+        case .today: TodayView()
+        case .domain(let d): DomainPage(domain: d)
         case .health: HealthPageView()
-        case .alarms: AlarmsView()
+        case .scores: TrendsView()
+        case .highlights: HighlightsView()
         case .settings: SettingsHub()
         }
+    }
+}
+
+/// Back on the left (after the window buttons), strap battery and the Settings gear on the right, on every page.
+private struct TopBar: View {
+    @EnvironmentObject var router: AppRouter
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let title = router.backTitle {
+                Button { router.back() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left").font(.system(size: 12, weight: .bold))
+                        Text(title).font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundStyle(StrandPalette.accentInk)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(StrandPalette.accentMuted, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("[", modifiers: .command)
+                .help("Back to \(title) (⌘[)")
+                .accessibilityLabel("Back to \(title)")
+                .transition(.opacity)
+            }
+            Spacer()
+            BatteryBadge { router.open(.settings) }
+            Button { router.location.screen == .settings ? router.back() : router.open(.settings) } label: {
+                Image(systemName: "gearshape.fill").font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(router.location.screen == .settings ? StrandPalette.accentInk : StrandPalette.textSecondary)
+                    .frame(width: 32, height: 32)
+                    .background(router.location.screen == .settings ? StrandPalette.accentMuted : StrandPalette.surfaceRaised, in: Circle())
+                    .overlay(Circle().strokeBorder(StrandPalette.hairline, lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(",", modifiers: .command)
+            .help("Settings (⌘,)")
+            .accessibilityLabel("Settings")
+            .accessibilityAddTraits(router.location.screen == .settings ? .isSelected : [])
+        }
+        // Clear of the window's close / minimise / zoom buttons (hidden title bar).
+        .padding(.leading, 84).padding(.trailing, 20).padding(.top, 10)
+        .frame(height: 46)
+        .animation(StrandMotion.respecting(.easeOut(duration: 0.15)), value: router.backTitle)
+    }
+}
+
+/// The alarm manager (next alarm, every alarm and its editor, history) as one sheet, opened from Today and Sleep.
+private struct AlarmsSheet: View {
+    let close: () -> Void
+    var body: some View {
+        AlarmsView()
+            .frame(minWidth: 760, idealWidth: 860, minHeight: 640, idealHeight: 760)
+            .overlay(alignment: .topTrailing) {
+                Button("Done", action: close).buttonStyle(.strandSecondary).keyboardShortcut(.cancelAction).padding(16)
+            }
     }
 }
 
@@ -135,19 +206,20 @@ struct DismissOnOutsideClick: NSViewRepresentable {
     }
 }
 
-/// Compact floating pill: five icons, the active one expands to show its name.
+/// Compact floating pill: four icons, the active one expands to show its name. Pages opened from Today (Health,
+/// Scores, Highlights) and Settings highlight nothing.
 private struct FloatingNav: View {
-    @Binding var selection: NavItem
+    @EnvironmentObject var router: AppRouter
     @Namespace private var ns
 
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(NavItem.allCases) { item in
-                let on = item == selection
+            ForEach(Array(NavItem.allCases.enumerated()), id: \.element) { i, item in
+                let on = item.screen == router.location.screen
                 Button { select(item) } label: {
                     HStack(spacing: 6) {
                         Image(systemName: item.icon).font(.system(size: 15, weight: .semibold))
-                        if on { Text(item.rawValue).font(.system(size: 13, weight: .semibold)).transition(.opacity) }
+                        if on { Text(item.title).font(.system(size: 13, weight: .semibold)).transition(.opacity) }
                     }
                     .foregroundStyle(on ? StrandPalette.accentInk : StrandPalette.textSecondary)
                     .padding(.horizontal, on ? 16 : 14).frame(height: 40)
@@ -157,23 +229,24 @@ private struct FloatingNav: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut(KeyEquivalent(Character(String(NavItem.allCases.firstIndex(of: item)! + 1))), modifiers: .command)
-                .accessibilityLabel(item.rawValue)
+                .keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: .command)
+                .accessibilityLabel(item.title)
                 .accessibilityAddTraits(on ? .isSelected : [])
-                .help(item.rawValue)
+                .help("\(item.title) (⌘\(i + 1))")
             }
         }
         .padding(6)
         .background(.regularMaterial, in: Capsule())
         .overlay(Capsule().strokeBorder(StrandPalette.hairline, lineWidth: 0.5))
         .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
-        .animation(StrandMotion.respecting(.spring(response: 0.3, dampingFraction: 0.85)), value: selection)
+        .animation(StrandMotion.respecting(.spring(response: 0.3, dampingFraction: 0.85)), value: router.location.screen)
     }
 
     private func select(_ item: NavItem) {
-        guard item != selection else { return }
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-        selection = item
+        if item.screen != router.location.screen {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+        }
+        router.select(item.screen)
     }
 }
 
