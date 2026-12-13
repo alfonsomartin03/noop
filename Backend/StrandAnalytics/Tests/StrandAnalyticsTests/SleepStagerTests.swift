@@ -532,6 +532,26 @@ final class SleepStagerTests: XCTestCase {
         XCTAssertTrue(SleepStager.detectSleep(hr: n.hr, gravity: restless).filter { $0.kind == .main }.isEmpty)
     }
 
+    func testRestlessNightWithDeepHRDipIsMainSleep() throws {
+        // Reported 2026-12-13: a restless night (0.846 quiet) was rejected outright although its HR sat far below
+        // waking HR. With a strong dip (66 → 55 vs 85 moving) the night needs only the lenient quiet bar.
+        let n = nearMissNight(firstHR: 55, secondHR: 55, secondMovingEvery: 6)
+        let restless = n.grav.map { g -> GravitySample in
+            (g.ts >= n.a.0 && g.ts < n.a.1 && (g.ts - n.a.0) % 360 == 30) ? GravitySample(ts: g.ts, x: 0.05, y: 0, z: 1.0) : g
+        }
+        let main = try XCTUnwrap(SleepStager.detectSleep(hr: n.hr, gravity: restless).first { $0.kind == .main })
+        XCTAssertLessThanOrEqual(main.start, n.b.0)
+        XCTAssertGreaterThanOrEqual(main.end, n.b.1 - 15 * 60)
+    }
+
+    func testStrongDipDoesNotRelaxTheNapBars() {
+        // The relaxed quiet bar is for night-length spans only: a short restless rest still needs 0.90 quiet.
+        let ev = SleepStager.Evidence(quietFrac: 0.84, hrDip: 0.40)
+        XCTAssertNil(SleepStager.classifyCandidate(start: 0, end: 90 * 60, ev: ev))
+        XCTAssertEqual(SleepStager.classifyCandidate(start: 0, end: 6 * 3600, ev: ev), .main)
+        XCTAssertNil(SleepStager.classifyCandidate(start: 0, end: 6 * 3600, ev: .init(quietFrac: 0.84, hrDip: 0.20)))
+    }
+
     func testFragmentAcceptanceIsPartOfTheAlgorithmKey() {
         XCTAssertTrue(IncrementalScorer.algorithmKey(scoringVersion: 5, generation: 0).contains(SleepStager.fragmentQuietVersion))
     }
