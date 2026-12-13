@@ -177,11 +177,16 @@ public enum SleepStager {
     /// v2: fragments are admitted on the lenient bars below and only the joined span is judged on the strict ones, so
     /// a night split into two blocks that each miss a strict bar by a hair (2026-11-27: 0.840 quiet / 0.075 dip) is
     /// not lost when the joined night passes.
-    public static let fragmentQuietVersion = "sleep-core-fragments-v2"
+    /// v3: a night-length span whose HR sits far below waking HR (`restlessMainMinHRDip`) is judged on the lenient
+    /// fragment quiet bar, so a restless night is not lost (2026-12-13: 10.5 h, 0.846 quiet, HR 61 vs 93 awake).
+    public static let fragmentQuietVersion = "sleep-core-fragments-v3"
     /// Lenient admission bars for one fragment of a night. A fragment that passes these but not the strict
     /// `mainMinQuietFrac` / `mainMinHRDip` / nap bars counts only when the joined span it belongs to passes them.
     public static let fragmentMinQuietFrac: Double = 0.80
     public static let fragmentMinHRDip: Double = 0.05
+    /// A night-length span with HR this far below waking HR is sleep even when restless: it needs only
+    /// `fragmentMinQuietFrac` of quiet minutes. Quiet waking rest (couch, reading) dips ~10–20%; sleep dips ~30–40%.
+    public static let restlessMainMinHRDip: Double = 0.25
     /// Final-wake extension: after the strict (quiet) core of a night, sleep continues through restless 5-min blocks
     /// while HR stays at sleeping level (+ `edgeHR` tolerance) and ≥ `extendMinQuietFrac` of minutes are quiet.
     /// Light morning sleep is physically restless (position changes, brief arousals), so motion alone ends nights too soon.
@@ -438,7 +443,8 @@ public enum SleepStager {
         let durMin = (end - start - max(0, excludedS)) / 60
         if durMin < candidateMinMin { return nil }
         let isShort = durMin < mainMinMin
-        let minQuiet = isShort ? napMinQuietFrac : mainMinQuietFrac
+        let strongDip = (ev.hrDip ?? 0) >= restlessMainMinHRDip
+        let minQuiet = isShort ? napMinQuietFrac : (strongDip ? fragmentMinQuietFrac : mainMinQuietFrac)
         let minDip = isShort ? napMinHRDip : mainMinHRDip
         guard let q = ev.quietFrac, q >= minQuiet else { return nil }
         if let dip = ev.hrDip, dip < minDip { return nil }
