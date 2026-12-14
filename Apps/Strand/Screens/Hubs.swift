@@ -1,56 +1,55 @@
 import SwiftUI
 import StrandDesign
 
-/// A titled page with a segmented switcher; each segment is an existing screen shown without its own heading.
-private struct SegmentedHub<Seg: Hashable & CaseIterable & RawRepresentable, Body: View>: View where Seg.RawValue == String, Seg.AllCases: RandomAccessCollection {
-    let title: String
-    @Binding var selection: Seg
-    /// With `symbol`, the app's section tabs (icon + name); without (Settings), the system segmented picker.
-    var symbol: ((Seg) -> String)? = nil
-    @ViewBuilder var content: (Seg) -> Body
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center) {
-                Text(title).font(.system(size: 30, weight: .bold)).tracking(-0.4).foregroundStyle(StrandPalette.textPrimary)
-                Spacer()
-            }
-            .padding(.horizontal, NoopMetrics.screenPadding).padding(.top, 20)
-            Group {
-                if let symbol {
-                    SectionTabBar(Array(Seg.allCases), selection: $selection, title: "\(title) sections", symbol: symbol) { $0.rawValue }
-                } else {
-                    Picker(title, selection: $selection) {
-                        ForEach(Seg.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                }
-            }
-            .padding(.horizontal, NoopMetrics.screenPadding).padding(.top, 12).padding(.bottom, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            content(selection)
-                .environment(\.screenEmbedded, true)
-        }
-    }
-}
-
-/// Settings: device & profile first; data tools and diagnostics behind their own segments (progressive disclosure).
+/// Settings: a section list on the left (Strap, Profile, Sync & data, Check-ins, Advanced, About) and one section's
+/// reading column on the right. The last section is remembered; a link with an anchor opens the section that holds it.
 struct SettingsHub: View {
-    enum Seg: String, CaseIterable { case general = "General", data = "Data", advanced = "Advanced" }
-    @AppStorage("noop.settings.segment") private var raw = Seg.general.rawValue
-    private var sel: Binding<Seg> { Binding(get: { Seg(rawValue: raw) ?? .general }, set: { raw = $0.rawValue }) }
+    @AppStorage("noop.settings.segment") private var raw = SettingsPage.strap.rawValue
     @EnvironmentObject var router: AppRouter
+    private var page: SettingsPage { SettingsPage.stored(raw) }
 
     var body: some View {
-        SegmentedHub(title: "Settings", selection: sel) { seg in
-            switch seg {
-            case .general: SettingsView(anchor: router.location.anchor)
-            case .data: DataSourcesView()
-            case .advanced: AdvancedSettings()
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Settings").font(.system(size: 30, weight: .bold)).tracking(-0.4).foregroundStyle(StrandPalette.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, NoopMetrics.screenPadding).padding(.top, 20).padding(.bottom, 8)
+            HStack(alignment: .top, spacing: 0) {
+                sectionList
+                    .frame(width: 180, alignment: .leading)
+                    .padding(.leading, NoopMetrics.screenPadding).padding(.top, 8)
+                Group {
+                    switch page {
+                    case .advanced: AdvancedSettings()
+                    default: SettingsView(page: page, anchor: SettingsPage.forAnchor(router.location.anchor) == page ? router.location.anchor : nil)
+                    }
+                }
+                .id(page)
+                .environment(\.screenEmbedded, true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
-        // A link to a General section (zone editor) lands on General, whichever segment was open last.
-        .onAppear { if router.location.anchor != nil { raw = Seg.general.rawValue } }
+        .onAppear { if let p = SettingsPage.forAnchor(router.location.anchor) { raw = p.rawValue } }
+    }
+
+    private var sectionList: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(SettingsPage.allCases) { p in
+                let on = p == page
+                Button { raw = p.rawValue } label: {
+                    Label(p.rawValue, systemImage: p.icon)
+                        .font(.system(size: 13, weight: on ? .semibold : .regular))
+                        .foregroundStyle(on ? StrandPalette.accentInk : StrandPalette.textPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10).frame(height: 32)
+                        .background(on ? StrandPalette.accentMuted : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Settings sections")
     }
 }
 

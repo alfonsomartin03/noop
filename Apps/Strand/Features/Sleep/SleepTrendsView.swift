@@ -10,7 +10,8 @@ import Foundation
 /// Sleep over time: how long, how efficiently, and how the stages split.
 struct SleepTrendsView: View {
     @EnvironmentObject var repo: Repository
-    var body: some View { SleepTrendsContent(days: repo.days, loaded: repo.loaded, showsDebt: true) }
+    var range: Binding<TrendRange>? = nil
+    var body: some View { SleepTrendsContent(days: repo.days, loaded: repo.loaded, showsDebt: true, shared: range) }
 }
 
 struct SleepTrendsContent: View {
@@ -18,12 +19,17 @@ struct SleepTrendsContent: View {
     let loaded: Bool
     /// The sleep-debt graph reads the repository; renders without one leave it out.
     var showsDebt = false
-    @State private var range: TrendRange
+    @State private var localRange: TrendRange
+    /// The router's window on the domain page (kept across links and Back); nil = this view's own, for renders.
+    var shared: Binding<TrendRange>? = nil
+    private var range: TrendRange { shared?.wrappedValue ?? localRange }
+    private var rangeBinding: Binding<TrendRange> { shared ?? $localRange }
 
     /// `initialRange` lets previews and render checks open on any range (the control still changes it).
-    init(days: [DailyMetric], loaded: Bool, showsDebt: Bool = false, initialRange: TrendRange = .month) {
+    init(days: [DailyMetric], loaded: Bool, showsDebt: Bool = false, initialRange: TrendRange = .month, shared: Binding<TrendRange>? = nil) {
         self.days = days; self.loaded = loaded; self.showsDebt = showsDebt
-        _range = State(initialValue: initialRange)
+        _localRange = State(initialValue: initialRange)
+        self.shared = shared
     }
 
     private static func hoursText(_ hours: Double) -> String { DayMath.hm(hours * 60) }
@@ -34,7 +40,7 @@ struct SleepTrendsContent: View {
             // Plotted in hours, so the chart's axis reads like the durations around it.
             let duration = TrendWindow.series(days, { $0.totalSleepMin.map { $0 / 60 } }, range: range, anchor: anchor)
             if duration.points.isEmpty {
-                ComingSoon(what: loaded ? "No nights stored yet. Sleep trends appear after a few nights of wear, or import your WHOOP export in Settings → Data."
+                ComingSoon(what: loaded ? "No nights stored yet. Sleep trends appear after a few nights of wear, or import your WHOOP export in Settings → Sync & data."
                                         : "Loading your history…")
             } else {
                 let efficiency = TrendWindow.series(days, { $0.efficiency }, range: range, anchor: anchor)
@@ -44,7 +50,7 @@ struct SleepTrendsContent: View {
                 }, range: range, anchor: anchor)
                 let stages = StageWindow(days: days, range: range, anchor: anchor)
 
-                TrendRangeBar(range: $range, sparseNote: duration.widened ? duration.caption : nil)
+                TrendRangeBar(range: rangeBinding, sparseNote: duration.widened ? duration.caption : nil)
                 let change = { (v: @escaping (DailyMetric) -> Double?, s: TrendSeries, unit: String, tol: Double, f: @escaping (Double) -> String) in
                     TrendWindow.change(days, v, series: s, anchor: anchor, unit: unit, tolerance: tol, format: f)
                 }

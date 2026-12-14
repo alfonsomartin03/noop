@@ -192,16 +192,10 @@ struct PhoneHomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
-                syncStrip
+                // A paired, idle phone needs no sync card: its status moves under the scores (pull down still syncs).
+                if syncNeedsAttention { syncStrip }
                 strapStrip
                 PhoneWeekStrip(activeDay: activeDay, byDay: byDay) { selectedDay = $0 }
-                if !sync.scores.isEmpty {
-                    Button { showHistory = true } label: {
-                        Label("History", systemImage: "calendar").font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(StrandPalette.accentInk)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                }
                 if sync.scores.isEmpty {
                     StrandNotice(symbol: "sparkles", title: "No scores yet",
                                  message: sync.macs.isEmpty ? "Pair with your Mac to see the scores it calculates."
@@ -219,6 +213,7 @@ struct PhoneHomeView: View {
                             .frame(maxWidth: .infinity, alignment: .center)
                     }
                 }
+                if !syncNeedsAttention { syncFooter }
             }
             .padding(.horizontal, 16).padding(.bottom, 24)
         }
@@ -247,6 +242,14 @@ struct PhoneHomeView: View {
                 Text(headerDate).font(.system(size: 15)).foregroundStyle(StrandPalette.textSecondary)
             }
             Spacer()
+            if !sync.scores.isEmpty {
+                Button { showHistory = true } label: {
+                    Image(systemName: "calendar").font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(StrandPalette.accentInk)
+                        .frame(width: 38, height: 38).background(StrandPalette.surfaceRaised, in: Circle())
+                }
+                .accessibilityLabel("History")
+            }
             Button { showSettings = true } label: {
                 Image(systemName: "gearshape.fill").font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(StrandPalette.textSecondary)
@@ -304,8 +307,30 @@ struct PhoneHomeView: View {
         .confirmationDialog("Collect from your strap on this iPhone?", isPresented: $confirmCollect, titleVisibility: .visible) {
             Button("Collect from strap") { collector.start() }
         } message: {
-            Text("Turn on companion mode on your Mac first (Settings ▸ iPhone sync), then pair the strap with this iPhone when asked. The strap talks to one device at a time.")
+            Text("Turn on companion mode on your Mac first (Settings ▸ Sync & data ▸ iPhone sync), then pair the strap with this iPhone when asked. The strap talks to one device at a time.")
         }
+    }
+
+    /// The sync card stays up while there is something to do or know: not paired, syncing, a failed try, data waiting
+    /// for the Mac, possibly missing data or a nearly full iPhone.
+    private var syncNeedsAttention: Bool {
+        if sync.macs.isEmpty || sync.busy || sync.syncError != nil { return true }
+        if let free = sync.freeBytes, free < PhoneSyncModel.lowSpaceBytes { return true }
+        if let lost = sync.storage?.possiblyLost, !lost.isEmpty { return true }
+        return Self.waiting(sync.pending) != nil
+    }
+
+    /// Paired and idle: one quiet line with the Mac's name, the last sync and a Sync button.
+    private var syncFooter: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "laptopcomputer").foregroundStyle(StrandPalette.textTertiary)
+            Text([sync.macs.first?.name, sync.lastSync.map { "Synced \(Self.when($0))" }].compactMap { $0 }.joined(separator: " · "))
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button("Sync") { Task { await sync.syncNow() } }.fontWeight(.semibold).foregroundStyle(StrandPalette.accentInk)
+        }
+        .font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
+        .padding(.top, 4)
     }
 
     private var syncDetail: String {
@@ -550,7 +575,7 @@ struct PhoneSettingsView: View {
                 } header: {
                     Text("Your Mac")
                 } footer: {
-                    Text("On the Mac: Settings ▸ iPhone sync ▸ Receive from iPhone, then Pair iPhone. Both devices must be on the same network. Swipe a paired Mac to forget it.")
+                    Text("On the Mac: Settings ▸ Sync & data ▸ iPhone sync ▸ Receive from iPhone, then Pair iPhone. Both devices must be on the same network. Swipe a paired Mac to forget it.")
                 }
                 Section {
                     if let st = sync.storage {

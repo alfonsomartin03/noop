@@ -116,7 +116,7 @@ struct MetricExplorerView: View {
         NavigationStack {
             ScreenScaffold(title: "Explore", subtitle: "Every signal, one tap deep.") {
                 if probed && MetricCatalog.all.allSatisfy({ emptyByID[$0.id] ?? true }) {
-                    ComingSoon(what: "Nothing to explore yet. Import a WHOOP export in Settings → Data to fill these metrics.")
+                    ComingSoon(what: "Nothing to explore yet. Import a WHOOP export in Settings → Sync & data to fill these metrics.")
                 }
                 ForEach(MetricCatalog.categories, id: \.self) { category in
                     let metrics = MetricCatalog.inCategory(category).filter { probed && emptyByID[$0.id] == false }
@@ -313,7 +313,7 @@ struct MetricDetailView: View {
                 rangeBar(effectiveRange: effRange, windowed: win, windowFellBack: fellBack)
                 if loaded && series.isEmpty {
                     // ONLY genuine empty state: no data in the entire history.
-                    ComingSoon(what: "Import your history first. A WHOOP export in Settings → Data fills every metric you can explore here in about a minute.")
+                    ComingSoon(what: "Import your history first. A WHOOP export in Settings → Sync & data fills every metric you can explore here in about a minute.")
                 } else if !loaded {
                     ComingSoon(what: "Reading your \(metric.title.lowercased())…")
                 } else {

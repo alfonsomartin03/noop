@@ -5,7 +5,7 @@ import StrandAnalytics
 import WhoopStore
 
 // Health (issue #14): the Fitness Scale (#115), the Health Monitor (five nightly vitals against personal ranges) and
-// the Stress Monitor (heart-rate activation timeline). Analytics live in `HealthMonitor.swift`; methods and research are
+// Activation (heart-rate activation timeline). Analytics live in `HealthMonitor.swift`; methods and research are
 // in docs/HEALTH_MODELS.md. Values are wellness observations, never diagnoses.
 
 struct HealthPageView: View {
@@ -76,7 +76,7 @@ struct HealthMonitorSection: View {
     }
 }
 
-private struct MetricDetailItem: Identifiable {
+struct MetricDetailItem: Identifiable {
     let reading: HealthMetricReading
     var id: String { reading.metric.rawValue }
 }
@@ -309,10 +309,17 @@ private struct MonitorTile: View {
         .accessibilityLabel("\(m.title): \(reading.latest.map { "\(HealthFormat.value($0.value, m)) \(m.unit)" } ?? "no reading"). \(statusText). \(caption)")
     }
 
-    /// HRV reads against the median first (issue #17): near the median is "Typical for you".
-    private var statusText: String { reading.metric == .hrv ? reading.position?.label ?? reading.status.label : reading.status.label }
+    private var statusText: String { reading.monitorStatus }
+    private var caption: String { reading.monitorCaption }
+}
 
-    private var caption: String {
+extension HealthMetricReading {
+    /// HRV reads against the median first (issue #17): near the median is "Typical for you".
+    var monitorStatus: String { metric == .hrv ? position?.label ?? status.label : status.label }
+
+    /// Which night and source the reading is, and the range it is judged against.
+    var monitorCaption: String {
+        let reading = self
         guard let l = reading.latest else {
             // #43: nightly values can exist while the change still waits for its baseline, so say what it waits for.
             return reading.metric == .skinTemp
@@ -334,7 +341,7 @@ enum HealthFormat {
 
 // MARK: - Metric detail
 
-private struct HealthMetricDetail: View {
+struct HealthMetricDetail: View {
     let reading: HealthMetricReading
     @Environment(\.dismiss) private var dismiss
 
@@ -418,7 +425,7 @@ private struct HealthMetricDetail: View {
     }
 }
 
-// MARK: - Stress Monitor (heart-rate activation)
+// MARK: - Activation (heart-rate activation)
 
 private struct ActivationSection: View {
     @EnvironmentObject var repo: Repository
@@ -439,7 +446,7 @@ private struct ActivationSection: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Stress Monitor").font(StrandFont.title2).foregroundStyle(StrandPalette.textPrimary)
+                    Text("Activation").font(StrandFont.title2).foregroundStyle(StrandPalette.textPrimary)
                     Text("Heart-rate activation through the day. Not a stress score.").font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
                 }
                 Spacer()

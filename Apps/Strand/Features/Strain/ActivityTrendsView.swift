@@ -14,10 +14,11 @@ struct ActivityTrendsView: View {
     @State private var workouts: [WorkoutRow] = []
     @State private var loads: [DayLoadRecord] = []
     @State private var loaded = false
+    var range: Binding<TrendRange>? = nil
 
     var body: some View {
         ActivityTrendsContent(days: repo.days, workouts: workouts, loads: loads, loaded: loaded && repo.loaded,
-                              zoneScheme: profile.zoneScheme)
+                              zoneScheme: profile.zoneScheme, shared: range)
             .task(id: repo.dataVersion) {
                 workouts = await repo.workoutRows()
                 loads = await repo.dayLoads(from: "0000-00-00", to: "9999-99-99")
@@ -32,12 +33,17 @@ struct ActivityTrendsContent: View {
     var loads: [DayLoadRecord] = []
     let loaded: Bool
     var zoneScheme: HRZoneScheme = .automatic
-    @State private var range: TrendRange
+    @State private var localRange: TrendRange
+    /// The router's window on the domain page (kept across links and Back); nil = this view's own, for renders.
+    var shared: Binding<TrendRange>? = nil
+    private var range: TrendRange { shared?.wrappedValue ?? localRange }
+    private var rangeBinding: Binding<TrendRange> { shared ?? $localRange }
 
     init(days: [DailyMetric], workouts: [WorkoutRow], loads: [DayLoadRecord] = [], loaded: Bool,
-         zoneScheme: HRZoneScheme = .automatic, initialRange: TrendRange = .month) {
+         zoneScheme: HRZoneScheme = .automatic, initialRange: TrendRange = .month, shared: Binding<TrendRange>? = nil) {
         self.days = days; self.workouts = workouts; self.loads = loads; self.loaded = loaded; self.zoneScheme = zoneScheme
-        _range = State(initialValue: initialRange)
+        _localRange = State(initialValue: initialRange)
+        self.shared = shared
     }
 
     /// The latest day any activity source reaches.
@@ -62,10 +68,10 @@ struct ActivityTrendsContent: View {
             let sessions = WorkoutWindow(workouts: workouts, range: range, anchor: anchor)
 
             if strain.points.isEmpty && workouts.isEmpty {
-                ComingSoon(what: loaded ? "No activity stored yet. Day strain appears as the strap records, and workouts come with a WHOOP export imported in Settings → Data."
+                ComingSoon(what: loaded ? "No activity stored yet. Day strain appears as the strap records, and workouts come with a WHOOP export imported in Settings → Sync & data."
                                         : "Loading your activity…")
             } else {
-                TrendRangeBar(range: $range, sparseNote: strain.widened ? strain.caption : nil)
+                TrendRangeBar(range: rangeBinding, sparseNote: strain.widened ? strain.caption : nil)
                 summary(strain: strain, sessions: sessions)
                 TrendLineCard(title: "Day strain", unit: "", series: strain, gradient: StrandPalette.strainGradient,
                               valueRange: 0...21, format: { String(format: "%.1f", $0) },

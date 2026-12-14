@@ -19,7 +19,7 @@ private struct AlarmsContent: View {
         ScreenScaffold(title: "Alarms", subtitle: "Wake up on your strap, ideally at a lighter moment.") {
             VStack(alignment: .leading, spacing: NoopMetrics.gap) {
                 nextCard
-                SleepPlanRow()
+                SleepPlanSummaryLine()
                 ForEach(alarms.warnings(battery: live.battery?.percent, connected: live.connected), id: \.self) { w in
                     StrandNotice(symbol: "exclamationmark.triangle.fill", title: "Before you sleep", message: w, tint: StrandPalette.statusWarning)
                 }

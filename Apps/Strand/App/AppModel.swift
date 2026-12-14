@@ -32,7 +32,7 @@ final class AppModel: ObservableObject {
     /// iPhone sync receiver and pairing (#79). Off unless the user turns it on.
     private(set) var sync: MacSyncService!
 
-    /// Import status surfaced to Settings → Data.
+    /// Import status surfaced to Settings → Sync & data.
     @Published var importing = false
     @Published var importSummary: String?
 

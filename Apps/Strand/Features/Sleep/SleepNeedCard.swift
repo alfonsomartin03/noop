@@ -14,6 +14,46 @@ struct SleepPlanRow: View {
     }
 }
 
+/// Tonight's target and sleep debt in one line, linking to Sleep ▸ Tonight where both are shown in full (the Alarms
+/// sheet uses it so the cards live in one place). Same estimates as `SleepNeedCard` and `SleepDebtCard`.
+struct SleepPlanSummaryLine: View {
+    @EnvironmentObject var repo: Repository
+    @EnvironmentObject var profile: ProfileStore
+    @Environment(\.navigate) private var navigate
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let day = Repository.dayString(context.date)
+            let estimate = repo.sleepEstimate(on: day, age: profile.sleepNeedAge)
+            let partial = repo.sleepExertion.upcoming[day]?.isPartial ?? false
+            let debt = SleepNeed.debtHistory(endingOn: day, days: SleepDebtCard.trendDays, asleepByDay: repo.sleepNeedNights,
+                                             age: profile.sleepNeedAge, historicalExertion: repo.sleepExertion.historicalMinutes).last?.debtMin
+            let target = estimate.map { (partial ? "≥ " : "") + DayMath.hm($0.upcomingMin) } ?? "—"
+            let spokenTarget = estimate.map { (partial ? "at least " : "") + DayMath.hm($0.upcomingMin) } ?? "unavailable"
+            Button { navigate(.sleepTonight) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "bed.double.fill").foregroundStyle(StrandPalette.sleepLight)
+                    (Text("Tonight's target ").foregroundColor(StrandPalette.textSecondary)
+                     + Text(target).foregroundColor(StrandPalette.textPrimary).fontWeight(.semibold)
+                     + Text("  ·  Sleep debt ").foregroundColor(StrandPalette.textSecondary)
+                     + Text(debt.map(SleepDebtGraph.debtText) ?? "—").foregroundColor(StrandPalette.textPrimary).fontWeight(.semibold))
+                        .font(StrandFont.subhead.monospacedDigit())
+                    Spacer(minLength: 8)
+                    Text("Open in Sleep").font(StrandFont.subhead.weight(.semibold)).foregroundStyle(StrandPalette.accentInk)
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(StrandPalette.textTertiary)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .strandSurface()
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Tonight's target \(spokenTarget), sleep debt \(debt.map(SleepDebtGraph.debtText) ?? "unavailable")")
+            .accessibilityHint("Opens Tonight in Sleep")
+        }
+    }
+}
+
 /// The next sleep target and its parts.
 struct SleepNeedCard: View {
     @EnvironmentObject var repo: Repository

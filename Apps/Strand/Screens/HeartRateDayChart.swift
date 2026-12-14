@@ -4,7 +4,7 @@ import StrandAnalytics
 
 // Overview heart-rate day chart (issue #26): the HR curve and the activation strip share one `DayTimeAxis`, one width
 // and one x mapping, so equal timestamps sit at the same x on both, including on partial days, with gaps, after late
-// syncs and on 23/25-hour days. The Health Stress Monitor draws its strip, axis and legend with the same pieces.
+// syncs and on 23/25-hour days. The Health page's Activation section draws its strip, axis and legend with the same pieces.
 
 // MARK: - Activation styling (shared with Health)
 

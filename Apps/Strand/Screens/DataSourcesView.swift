@@ -16,12 +16,16 @@ struct DataSourcesView: View {
     @State private var backupMessage = ""
     @State private var showBackupAlert = false
 
+    /// The import, storage and backup cards, shown inside Settings ▸ Sync & data (which owns the page and its scrolling).
     var body: some View {
-        ScreenScaffold(title: "Import & Export",
-                       subtitle: "Everything WHOOP collects, stored on this Mac. Bring your history in, take a copy out.") {
+        VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Import & export").font(StrandFont.headline).foregroundStyle(StrandPalette.textPrimary)
+                Text("Everything WHOOP collects, stored on this Mac. Bring your history in, take a copy out.")
+                    .font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
+            }
             storedCard
             whoopCard
-            accuracyCard
             backupCard
         }
         // Accepts a zip or an extracted folder; the importer finds the CSVs itself.
@@ -73,33 +77,6 @@ struct DataSourcesView: View {
     /// is an overlap (needs a WHOOP import plus nights NOOP scored itself).
     @ViewBuilder
     // Hidden until at least one metric has days with both an official and an estimated value.
-    private var accuracyCard: some View {
-        let rows: [(String, String, EstimateAccuracy.Result?)] = [
-            ("Recovery", "points", repo.accuracy { $0.recovery }),
-            ("Strain", "of 21", repo.accuracy { $0.strain }),
-            ("Sleep", "min", repo.accuracy { $0.totalSleepMin }),
-        ]
-        if rows.contains(where: { $0.2 != nil }) {
-            card(title: "NOOP vs WHOOP", icon: "scalemass.fill",
-                 subtitle: "How far NOOP's own estimate is from the score WHOOP reported, on days you have both. NOOP's numbers are estimates, not WHOOP's.") {
-                ForEach(rows, id: \.0) { name, unit, r in
-                    if let r {
-                        HStack {
-                            Text(name).font(StrandFont.subhead).foregroundStyle(StrandPalette.textPrimary)
-                            Spacer()
-                            Text(r.isReliable
-                                 ? "off by \(String(format: "%.1f", r.meanAbsError)) \(unit) on average · \(r.days) days"
-                                 : "needs \(EstimateAccuracy.minDays) days · have \(r.days)")
-                                .font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
-                        }
-                    }
-                }
-                Text("Formulas \(EstimateAccuracy.modelVersion)").font(StrandFont.subhead)
-                    .foregroundStyle(StrandPalette.textTertiary)
-            }
-        }
-    }
-
     private var backupCard: some View {
         card(title: "Export everything", icon: "square.and.arrow.up.fill",
              subtitle: "Save the entire database — raw strap streams, history, sleeps, workouts — to a single file. Import a backup to restore it on another Mac; that replaces this Mac's data and needs a relaunch.") {

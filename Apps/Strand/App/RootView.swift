@@ -4,7 +4,7 @@ import StrandDesign
 
 /// Where a card can send the user. Most views use `AppRouter` directly; this closure stays for the few small views
 /// that only need the live-strap sheet or Settings.
-enum NavTarget { case today, settings, live, alarms, sleepTrends }
+enum NavTarget { case today, settings, live, alarms, sleepTrends, sleepTonight }
 
 private struct NavigateKey: EnvironmentKey {
     static let defaultValue: (NavTarget) -> Void = { _ in }
@@ -16,9 +16,9 @@ extension EnvironmentValues {
     }
 }
 
-/// The pill's four destinations, in order (⌘1–4).
+/// The pill's destinations, in order (⌘1–7): the day pages, then the pages that read across your data.
 enum NavItem: CaseIterable, Identifiable, Hashable {
-    case today, recovery, sleep, strain
+    case today, recovery, sleep, strain, scores, health, highlights
     var id: Self { self }
     var screen: Screen {
         switch self {
@@ -26,8 +26,13 @@ enum NavItem: CaseIterable, Identifiable, Hashable {
         case .recovery: return .domain(.recovery)
         case .sleep: return .domain(.sleep)
         case .strain: return .domain(.strain)
+        case .scores: return .scores
+        case .health: return .health
+        case .highlights: return .highlights
         }
     }
+    /// The first item of the second group; the pill draws a divider before it.
+    var startsGroup: Bool { self == .scores }
     var title: String { screen.title }
     var icon: String {
         switch self {
@@ -35,6 +40,9 @@ enum NavItem: CaseIterable, Identifiable, Hashable {
         case .recovery: return Domain.recovery.icon
         case .sleep: return Domain.sleep.icon
         case .strain: return Domain.strain.icon
+        case .scores: return "chart.xyaxis.line"
+        case .health: return "heart.text.square.fill"
+        case .highlights: return "trophy.fill"
         }
     }
 }
@@ -78,6 +86,7 @@ struct RootView: View {
             case .live: router.showLive()
             case .alarms: router.showAlarms()
             case .sleepTrends: router.open(.domain(.sleep), mode: .trends)
+            case .sleepTonight: router.open(.domain(.sleep), mode: .tonight)
             }
         }
         .sheet(isPresented: $router.liveShown) { LiveSheet { router.liveShown = false } }
@@ -121,7 +130,7 @@ private struct TopBar: View {
                 .transition(.opacity)
             }
             Spacer()
-            BatteryBadge { router.open(.settings) }
+            BatteryBadge { router.open(.settings, anchor: "strap") }
             Button { router.location.screen == .settings ? router.back() : router.open(.settings) } label: {
                 Image(systemName: "gearshape.fill").font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(router.location.screen == .settings ? StrandPalette.accentInk : StrandPalette.textSecondary)
@@ -206,8 +215,8 @@ struct DismissOnOutsideClick: NSViewRepresentable {
     }
 }
 
-/// Compact floating pill: four icons, the active one expands to show its name. Pages opened from Today (Health,
-/// Scores, Highlights) and Settings highlight nothing.
+/// Compact floating pill: seven icons in two groups (the day pages, then Scores, Health and Highlights), the active one
+/// expands to show its name. Settings highlights nothing here; the gear shows it.
 private struct FloatingNav: View {
     @EnvironmentObject var router: AppRouter
     @Namespace private var ns
@@ -216,6 +225,10 @@ private struct FloatingNav: View {
         HStack(spacing: 4) {
             ForEach(Array(NavItem.allCases.enumerated()), id: \.element) { i, item in
                 let on = item.screen == router.location.screen
+                if item.startsGroup {
+                    Rectangle().fill(StrandPalette.hairline).frame(width: 0.5, height: 20).padding(.horizontal, 4)
+                        .accessibilityHidden(true)
+                }
                 Button { select(item) } label: {
                     HStack(spacing: 6) {
                         Image(systemName: item.icon).font(.system(size: 15, weight: .semibold))

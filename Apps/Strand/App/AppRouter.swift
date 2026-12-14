@@ -14,8 +14,8 @@ enum Domain: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-/// Every full-window place. Today and the three domains are the pill's destinations (⌘1–4); Settings sits behind the
-/// gear (⌘,); Health, Scores and Highlights are cross-domain pages opened from Today.
+/// Every full-window place. The pill holds Today and the three domains (⌘1–4), then the cross-domain pages Scores,
+/// Health and Highlights (⌘5–7); Settings sits behind the gear (⌘,).
 enum Screen: Hashable {
     case today
     case domain(Domain)
@@ -42,10 +42,19 @@ enum Screen: Hashable {
     }
 }
 
-/// What a domain page shows: one day, its history, or (Strain only) every session.
+/// What a domain page shows: one day, its history, (Sleep only) the clock's upcoming night, or (Strain only) every
+/// session.
 enum DomainMode: String, CaseIterable, Hashable {
-    case day = "Day", trends = "Trends", workouts = "Workouts"
-    static func modes(for d: Domain) -> [DomainMode] { d == .strain ? [.day, .trends, .workouts] : [.day, .trends] }
+    case day = "Day", tonight = "Tonight", trends = "Trends", workouts = "Workouts"
+    static func modes(for d: Domain) -> [DomainMode] {
+        switch d {
+        case .recovery: return [.day, .trends]
+        case .sleep: return [.day, .tonight, .trends]
+        case .strain: return [.day, .trends, .workouts]
+        }
+    }
+    /// The switch label: Sleep's day view is a night (a night belongs to the day it ends on).
+    func label(for d: Domain) -> String { self == .day && d == .sleep ? "Night" : rawValue }
 }
 
 /// One stop in the window's history: the place, the day it showed and the section to bring into view on arrival.
@@ -55,6 +64,8 @@ struct Location: Equatable {
     var day: String?
     var mode: DomainMode = .day
     var anchor: String? = nil
+    /// The trend window the page shows; nil = the page's own default. Carried by links between trend views.
+    var range: TrendRange? = nil
 }
 
 /// Window navigation. Cross-links (`open`) remember where they came from, so Back returns to that page on the day it
@@ -81,20 +92,23 @@ final class AppRouter: ObservableObject {
     /// Picks a day on the current page (week strip, ‹ ›). Not a history step.
     func pick(day: String?) { location.day = day; location.anchor = nil }
 
-    /// Switches Day / Trends / Workouts on the current domain page. Not a history step.
+    /// Switches Day / Tonight / Trends / Workouts on the current domain page. Not a history step.
     func show(mode: DomainMode) { location.mode = mode; location.anchor = nil }
 
+    /// Changes the trend window on the current page. Not a history step; Back restores the window a page had.
+    func show(range: TrendRange) { location.range = range }
+
     /// Follows a link: the current page is kept for Back. `day` nil keeps the current day.
-    func open(_ screen: Screen, day: String? = nil, mode: DomainMode = .day, anchor: String? = nil) {
+    func open(_ screen: Screen, day: String? = nil, mode: DomainMode = .day, anchor: String? = nil, range: TrendRange? = nil) {
         alarmsShown = false
-        let next = Location(screen: screen, day: day ?? location.day, mode: mode, anchor: anchor)
+        let next = Location(screen: screen, day: day ?? location.day, mode: mode, anchor: anchor, range: range)
         guard next != location else { return }
-        history.append(Location(screen: location.screen, day: location.day, mode: location.mode))
+        history.append(Location(screen: location.screen, day: location.day, mode: location.mode, range: location.range))
         if history.count > Self.historyLimit { history.removeFirst(history.count - Self.historyLimit) }
         location = next
     }
 
-    /// The pill, ⌘1–4 and the gear: a fresh start at that place. The selected day carries over.
+    /// The pill, ⌘1–7 and the gear: a fresh start at that place. The selected day carries over.
     func select(_ screen: Screen) {
         alarmsShown = false
         history = []
@@ -134,6 +148,8 @@ extension AppRouter {
         #endif
         if let m = LaunchMode.fixtureMode.flatMap({ DomainMode(rawValue: $0.capitalized) }) { loc.mode = m }
         loc.anchor = LaunchMode.fixtureScrollTo
+        // Tonight used to be a section of the Sleep day page; it is now Sleep's own view.
+        if loc.anchor == "tonight" { loc.screen = .domain(.sleep); loc.mode = .tonight; loc.anchor = nil }
         return (loc, alarms, LaunchMode.fixtureLiveSheet)
     }
 }

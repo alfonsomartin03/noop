@@ -36,7 +36,7 @@ struct WorkoutsView: View {
         ScreenScaffold(title: "Workouts", subtitle: "Every session, threaded together.") {
             if allRows.isEmpty {
                 ComingSoon(what: loaded
-                    ? "No workouts yet. They come from your WHOOP history. Import in Settings → Data to bring them in."
+                    ? "No workouts yet. They come from your WHOOP history. Import in Settings → Sync & data to bring them in."
                     : "Loading your sessions…")
             } else {
                 // Compute the windowed rows and per-sport groups ONCE per body
@@ -145,23 +145,23 @@ struct WorkoutsView: View {
         let modal = modalSport(from: groups)
 
         return LazyVGrid(columns: tileColumns, alignment: .leading, spacing: NoopMetrics.gap) {
-            StatTile(label: "Total Workouts",
+            StatTile(label: "Workouts",
                      value: "\(totalCount)",
                      caption: effectiveRange.caption,
                      accent: StrandPalette.accent)
-            StatTile(label: "Total Time",
+            StatTile(label: "Total time",
                      value: oneDecimal(totalTimeH) + "h",
                      caption: "active",
                      accent: StrandPalette.textPrimary)
-            StatTile(label: "Total Calories",
+            StatTile(label: "Energy",
                      value: grouped(totalKcal),
                      caption: "kcal",
                      accent: StrandPalette.metricAmber)
-            StatTile(label: "Total Distance",
+            StatTile(label: "Distance",
                      value: oneDecimal(totalKm) + " km",
                      caption: "covered",
                      accent: StrandPalette.metricCyan)
-            StatTile(label: "Most Active",
+            StatTile(label: "Most active",
                      value: modal.sport,
                      caption: modal.count > 0 ? "\(modal.count) session\(modal.count == 1 ? "" : "s")" : nil,
                      accent: StrandPalette.textPrimary)
@@ -172,7 +172,7 @@ struct WorkoutsView: View {
 
     private func breakdownSection(groups: [SportGroup]) -> some View {
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-            SectionHeader("Activity Breakdown",
+            SectionHeader("Activity breakdown",
                           overline: "By sport",
                           trailing: "\(groups.count) sport\(groups.count == 1 ? "" : "s")")
             LazyVGrid(columns: breakdownColumns, alignment: .leading, spacing: NoopMetrics.gap) {
@@ -229,7 +229,7 @@ struct WorkoutsView: View {
 
     private func sessionsSection(rows: [WorkoutRow]) -> some View {
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-            SectionHeader("All Sessions",
+            SectionHeader("All sessions",
                           overline: "Log",
                           trailing: "\(rows.count) total")
             NoopCard(padding: 0) {
@@ -255,21 +255,22 @@ struct WorkoutsView: View {
 
     private var sessionHeaderRow: some View {
         HStack(spacing: 0) {
-            colHeader("DATE", width: ColWidth.date, align: .leading)
-            colHeader("SPORT", width: ColWidth.sport, align: .leading)
-            colHeader("DUR", width: ColWidth.duration, align: .trailing)
-            colHeader("AVG HR", width: ColWidth.hr, align: .trailing)
-            colHeader("KCAL", width: ColWidth.kcal, align: .trailing)
-            colHeader("DIST", width: ColWidth.dist, align: .trailing)
+            colHeader("Date", width: ColWidth.date, align: .leading)
+            colHeader("Sport", width: ColWidth.sport, align: .leading)
+            colHeader("Duration", width: ColWidth.duration, align: .trailing)
+            colHeader("Avg HR", width: ColWidth.hr, align: .trailing)
+            colHeader("kcal", width: ColWidth.kcal, align: .trailing)
+            colHeader("Distance", width: ColWidth.dist, align: .trailing)
             Spacer(minLength: 0)
-            colHeader("SOURCE", width: ColWidth.source, align: .trailing)
+            colHeader("Source", width: ColWidth.source, align: .trailing)
         }
         .padding(.horizontal, NoopMetrics.cardPadding)
         .frame(height: RowMetrics.headerHeight)
     }
 
     private func colHeader(_ t: String, width: CGFloat, align: Alignment) -> some View {
-        Text(t).strandOverline().frame(width: width, alignment: align)
+        Text(t).font(.system(size: 11, weight: .semibold)).foregroundStyle(StrandPalette.textSecondary)
+            .lineLimit(1).frame(width: width, alignment: align)
     }
 
     private func sessionRow(_ row: WorkoutRow) -> some View {

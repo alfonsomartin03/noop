@@ -18,12 +18,12 @@ enum TrendRange: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var label: String {
         switch self {
-        case .week:    return "W"
-        case .month:   return "M"
-        case .quarter: return "3M"
-        case .half:    return "6M"
+        case .week:    return "7D"
+        case .month:   return "30D"
+        case .quarter: return "90D"
+        case .half:    return "180D"
         case .year:    return "1Y"
-        case .all:     return "ALL"
+        case .all:     return "All"
         }
     }
     /// Trailing-day window, or nil for "all history".

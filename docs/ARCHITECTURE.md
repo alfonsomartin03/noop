@@ -16,7 +16,7 @@ WHOOP strap ↔ BLEManager / Commands
 
 WHOOP ZIP/folder → StrandImport → WhoopImporter → WhoopStore
 iPhone collector → StrandSync → Mac archive → daily summaries → iPhone display
-Settings → Data ↔ DataBackup ↔ user-selected database backup (restore = replacement + relaunch)
+Settings → Sync & data ↔ DataBackup ↔ user-selected database backup (restore = replacement + relaunch)
 AlarmController → AlarmPlanner / SmartWakeDecider → AlarmDeliveryTransaction → strap + Mac notification
 ```
 
@@ -50,7 +50,7 @@ Manifests declare macOS 13 and iOS 17. The `StrandPhone` target shares the Mac�
 
 ## Screens
 
-Floating pill, ⌘1–⌘4: **Today** (`TodayView`: status, Tonight card, week strip, Recovery/Sleep/Strain cards, HR day card, check-ins, links to Health/Scores/Highlights), **Recovery**, **Sleep**, **Strain** (`DomainPage`: Day / Trends, Strain also Workouts; Day pages wrap `RecoveryDetailView`, `SleepDetailView` + Tonight + sessions, `StrainDetailView`). `AppRouter` holds the shared selected day and a Back history: links (`open`) keep the page and day they came from (⌘[ returns), the pill (`select`) starts fresh and keeps the day. Health (`HealthPageView`), Scores (`TrendsView`) and Highlights open from Today; Settings (`SettingsHub`) from the gear (⌘,) or the battery badge; the alarm manager (`AlarmsView` + history) is one sheet opened from Today's and Sleep's Tonight card; the live strap is a sheet. Onboarding overlays the shell on first launch; the menu-bar extra shares `AppModel`.
+Floating pill in two groups: **Today** ⌘1 (`TodayView`: week strip, status, Recovery/Sleep/Strain cards, HR day card, Tonight card beside check-ins), **Recovery** ⌘2, **Sleep** ⌘3, **Strain** ⌘4 (`DomainPage`: Day / Trends; Sleep Night / Tonight / Trends; Strain also Workouts. Day pages wrap `RecoveryDetailView` (vital tiles carry the Health Monitor as of that day), `SleepDetailView`, `StrainDetailView`; Sleep ▸ Tonight holds the clock-dated plan and recent sessions), then **Scores** ⌘5 (`TrendsView`: summary stats linking to domain Trends, recovery chart and calendar, recent cycles, NOOP vs WHOOP), **Health** ⌘6 (`HealthPageView`) and **Highlights** ⌘7. `AppRouter` holds the shared selected day, the trend window (`Location.range`) and a Back history: links (`open`) keep the page, day and window they came from (⌘[ returns), the pill (`select`) starts fresh and keeps the day. Settings (`SettingsHub`: Strap, Profile, Sync & data, Check-ins, Advanced, About) opens from the gear (⌘,) or the battery badge (Strap); the alarm manager (`AlarmsView` + history) is one sheet opened from the Tonight card on Today and Sleep ▸ Tonight; the live strap is a sheet. Onboarding overlays the shell on first launch; the menu-bar extra shares `AppModel`.
 
 ## Storage
 

@@ -25,12 +25,12 @@ final class NavigationTests: XCTestCase {
         XCTAssertFalse(r.canGoBack)
     }
 
-    /// Tonight is the clock's night: a past selected day is kept for Back, Tonight opens the alarm manager.
+    /// Tonight is the clock's night, Sleep's own view: a past selected day is kept for Back, Tonight opens the alarm manager.
     func testTonightFromAPastDayOpensAlarmsAndKeepsTheDay() {
         let r = AppRouter()
         r.open(.domain(.recovery), day: "2026-12-01")
-        r.open(.domain(.sleep), anchor: "tonight")
-        XCTAssertEqual(r.location.anchor, "tonight")
+        r.open(.domain(.sleep), mode: .tonight)
+        XCTAssertEqual(r.location.mode, .tonight)
         XCTAssertEqual(r.day, "2026-12-01")
         r.showAlarms()
         XCTAssertTrue(r.alarmsShown)
@@ -39,8 +39,27 @@ final class NavigationTests: XCTestCase {
         XCTAssertFalse(r.alarmsShown)
         XCTAssertEqual(r.location.mode, .trends)
         r.back()
-        XCTAssertEqual(r.location.mode, .day)
+        XCTAssertEqual(r.location.mode, .tonight)
+        XCTAssertEqual(r.day, "2026-12-01")
+        r.back()
+        XCTAssertEqual(r.location.screen, .domain(.recovery))
         XCTAssertNil(r.location.anchor, "Back does not scroll again")
+    }
+
+    /// A Scores stat opens a domain's trends on the same window; Back restores Scores with the window it had.
+    func testTrendRangeTravelsWithLinksAndBack() {
+        let r = AppRouter()
+        r.select(.scores)
+        r.show(range: .half)
+        XCTAssertFalse(r.canGoBack, "changing the window is not a history step")
+        r.open(.domain(.recovery), mode: .trends, range: .half)
+        XCTAssertEqual(r.location.range, .half)
+        r.show(range: .year)
+        r.back()
+        XCTAssertEqual(r.location.screen, .scores)
+        XCTAssertEqual(r.location.range, .half)
+        r.select(.domain(.strain))
+        XCTAssertNil(r.location.range, "the pill starts fresh")
     }
 
     /// Zone card → Settings at the zone editor → Back to Strain on the same day.
@@ -56,7 +75,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual(r.day, "2026-11-24")
     }
 
-    /// The pill and ⌘1–4 start fresh (no Back) and carry the selected day.
+    /// The pill and ⌘1–7 start fresh (no Back) and carry the selected day.
     func testPillClearsHistoryAndKeepsTheDay() {
         let r = AppRouter()
         r.pick(day: "2026-11-30")
@@ -87,9 +106,13 @@ final class NavigationTests: XCTestCase {
     /// Every former tab or segment has a destination (fixture names double as the old tab names).
     func testDomainOrderAndModes() {
         XCTAssertEqual(Domain.allCases, [.recovery, .sleep, .strain])
-        XCTAssertEqual(NavItem.allCases.map(\.title), ["Today", "Recovery", "Sleep", "Strain"])
+        XCTAssertEqual(NavItem.allCases.map(\.title), ["Today", "Recovery", "Sleep", "Strain", "Scores", "Health", "Highlights"])
+        XCTAssertEqual(NavItem.allCases.filter(\.startsGroup), [.scores])
+        XCTAssertEqual(DomainMode.modes(for: .recovery), [.day, .trends])
         XCTAssertEqual(DomainMode.modes(for: .strain), [.day, .trends, .workouts])
-        XCTAssertEqual(DomainMode.modes(for: .sleep), [.day, .trends])
+        XCTAssertEqual(DomainMode.modes(for: .sleep), [.day, .tonight, .trends])
+        XCTAssertEqual(DomainMode.day.label(for: .sleep), "Night")
+        XCTAssertEqual(DomainMode.day.label(for: .strain), "Day")
     }
 
     /// Day keys step across DST without skipping or repeating, and the Tonight label is the clock's night.
