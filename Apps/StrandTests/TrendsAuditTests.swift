@@ -219,7 +219,7 @@ final class TrendWindowTests: XCTestCase {
     }
 
     func testRangeLabelsAndSpokenNames() {
-        XCTAssertEqual(TrendRange.allCases.map(\.label), ["W", "M", "3M", "6M", "1Y", "ALL"])
+        XCTAssertEqual(TrendRange.allCases.map(\.label), ["7D", "30D", "90D", "180D", "1Y", "All"])
         XCTAssertEqual(TrendRange.allCases.map(\.subtitle), ["Trailing 7 days", "Trailing 30 days", "Trailing 90 days", "Trailing 180 days", "Trailing 365 days", "All history"])
         XCTAssertEqual(Set(TrendRange.allCases.map(\.name)).count, 6)
     }
@@ -251,7 +251,7 @@ final class TrendsRenderTests: XCTestCase {
     /// Offscreen render, cut into `tile`-point-high PNGs so text stays legible.
     private func render<V: View>(_ name: String, _ view: V, repo: Repository, width: CGFloat = 1180, height: CGFloat = 2200,
                                  dark: Bool = false, reduceMotion: Bool = false, tile: CGFloat = 1100) async throws {
-        let root = view.environmentObject(repo).environmentObject(ProfileStore())
+        let root = view.environmentObject(repo).environmentObject(ProfileStore()).environmentObject(AppRouter())
             .frame(width: width, height: height).background(StrandPalette.surfaceBase)
             .environment(\.colorScheme, dark ? .dark : .light)
         let host = NSHostingView(rootView: root)

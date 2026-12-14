@@ -4,13 +4,46 @@ import WhoopStore
 import StrandSync
 import StrandAnalytics
 
-/// Settings ▸ General: a strap hero (status, battery, actions), then labelled groups of rows — connection, battery
-/// alerts, profile, data, check-ins and about — in one reading column.
+/// The Settings sections in the hub's list, in order. Advanced (diagnostic tools) is drawn by the hub itself.
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case strap = "Strap", profile = "Profile", syncData = "Sync & data", checkIns = "Check-ins", advanced = "Advanced", about = "About"
+    var id: Self { self }
+    var icon: String {
+        switch self {
+        case .strap: return "applewatch.radiowaves.left.and.right"
+        case .profile: return "person.crop.circle"
+        case .syncData: return "externaldrive"
+        case .checkIns: return "checklist"
+        case .advanced: return "wrench.and.screwdriver"
+        case .about: return "info.circle"
+        }
+    }
+    /// The section a link's anchor lands on (`zone-editor` from Strain, `strap` from the battery badge).
+    static func forAnchor(_ anchor: String?) -> SettingsPage? {
+        switch anchor {
+        case "zone-editor": return .profile
+        case "strap": return .strap
+        default: return nil
+        }
+    }
+    /// The remembered section, including the values the old General / Data / Advanced segments stored.
+    static func stored(_ raw: String) -> SettingsPage {
+        switch raw {
+        case "General": return .strap
+        case "Data": return .syncData
+        default: return SettingsPage(rawValue: raw) ?? .strap
+        }
+    }
+}
+
+/// One Settings section as a reading column: Strap (hero, connection, battery alerts), Profile (with zones), Sync & data
+/// (iPhone sync, import/export, recalculation), Check-ins or About.
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var live: LiveState
     @EnvironmentObject var profile: ProfileStore
 
+    var page: SettingsPage = .strap
     /// A section to scroll to on arrival (e.g. `zone-editor` from Strain's zone card).
     var anchor: String? = nil
 
@@ -21,15 +54,23 @@ struct SettingsView: View {
         ScreenScaffold(title: "Settings",
                        subtitle: "Your strap, profile and data — all stored on this Mac.", anchor: anchor) {
             VStack(alignment: .leading, spacing: 32) {
-                PairingResetNotice()
-                strapHero
-                connectionSection
-                batteryAlertsSection
-                ProfileCard(profile: profile)
-                dataSection
-                IPhoneSyncSection(sync: model.sync)
-                checkInSection
-                aboutSection
+                switch page {
+                case .strap:
+                    PairingResetNotice()
+                    strapHero.id("strap")
+                    connectionSection
+                    batteryAlertsSection
+                case .profile:
+                    ProfileCard(profile: profile)
+                case .syncData:
+                    IPhoneSyncSection(sync: model.sync)
+                    DataSourcesView()
+                    dataSection
+                case .checkIns:
+                    checkInSection
+                case .advanced, .about:
+                    aboutSection
+                }
             }
             .frame(maxWidth: Self.columnWidth, alignment: .leading)
         }
@@ -172,7 +213,7 @@ struct SettingsView: View {
     // MARK: - Data
 
     private var dataSection: some View {
-        SettingsSection(icon: "externaldrive", title: "Data") {
+        SettingsSection(icon: "arrow.triangle.2.circlepath", title: "Scoring") {
             if LaunchMode.diagnostics {
                 ResearchCaptureRow()
                 SettingsDivider()
@@ -352,7 +393,7 @@ private struct IPhoneSyncSection: View {
     var body: some View {
         SettingsSection(icon: "iphone", title: "iPhone sync",
                         subtitle: "A paired iPhone can collect from your strap and hand the data to this Mac, which keeps it and scores it. Works on your local network only.",
-                        footer: "Data from the iPhone travels encrypted and only to phones you paired here. The iPhone deletes its copy two days after this Mac confirms it, so this Mac then holds the only copy: keep a backup (Settings ▸ Data). After restoring a backup, the iPhone sends again whatever it still has.") {
+                        footer: "Data from the iPhone travels encrypted and only to phones you paired here. The iPhone deletes its copy two days after this Mac confirms it, so this Mac then holds the only copy: keep a backup (Settings ▸ Sync & data). After restoring a backup, the iPhone sends again whatever it still has.") {
             SettingsRow(title: "Receive from iPhone", detail: detail) {
                 Toggle("", isOn: Binding(get: { sync.receiving }, set: { on in Task { await sync.setReceiving(on) } }))
                     .labelsHidden().toggleStyle(.switch)
@@ -753,7 +794,7 @@ private struct ProfileRow<Control: View>: View {
 }
 #endif
 
-/// Settings ▸ General ▸ Data: start/stop the bounded full-frame research capture (`ResearchCapture`, #25).
+/// Settings ▸ Sync & data ▸ Scoring: start/stop the bounded full-frame research capture (`ResearchCapture`, #25).
 /// For up to 7 days every history record's complete bytes are kept with firmware and strap time, on this Mac only
 /// (Application Support/OpenWhoop/research-history, about 20 MB a day); nothing is changed on the strap.
 private struct ResearchCaptureRow: View {

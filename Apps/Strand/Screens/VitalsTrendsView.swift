@@ -10,9 +10,10 @@ import Foundation
 /// Body signals over time. The live heart-rate view stays one switch away.
 struct VitalsTrendsView: View {
     @EnvironmentObject var repo: Repository
+    var range: Binding<TrendRange>? = nil
     var body: some View {
         VitalsTrendsContent(days: repo.days, loaded: repo.loaded,
-                            importedDays: Array(repo.official.values), noopDays: Array(repo.estimates.values))
+                            importedDays: Array(repo.official.values), noopDays: Array(repo.estimates.values), shared: range)
     }
 }
 
@@ -23,12 +24,17 @@ struct VitalsTrendsContent: View {
     /// baseline. The merged `days` field mixes them, so each source gets its own card and series.
     var importedDays: [DailyMetric] = []
     var noopDays: [DailyMetric] = []
-    @State private var range: TrendRange
+    @State private var localRange: TrendRange
+    /// The router's window on the domain page (kept across links and Back); nil = this view's own, for renders.
+    var shared: Binding<TrendRange>? = nil
+    private var range: TrendRange { shared?.wrappedValue ?? localRange }
+    private var rangeBinding: Binding<TrendRange> { shared ?? $localRange }
 
     init(days: [DailyMetric], loaded: Bool, importedDays: [DailyMetric] = [], noopDays: [DailyMetric] = [],
-         initialRange: TrendRange = .month) {
+         initialRange: TrendRange = .month, shared: Binding<TrendRange>? = nil) {
         self.days = days; self.loaded = loaded; self.importedDays = importedDays; self.noopDays = noopDays
-        _range = State(initialValue: initialRange)
+        _localRange = State(initialValue: initialRange)
+        self.shared = shared
     }
 
     private func series(_ value: (DailyMetric) -> Double?) -> TrendSeries {
@@ -45,11 +51,11 @@ struct VitalsTrendsContent: View {
             let oneDecimal: (Double) -> String = { String(format: "%.1f", $0) }
 
             if [rhr, hrv, resp, spo2, temp, tempChange].allSatisfy(\.points.isEmpty) {
-                ComingSoon(what: loaded ? "No vitals stored yet. They appear after a night of wear, or import your WHOOP export in Settings → Data."
+                ComingSoon(what: loaded ? "No vitals stored yet. They appear after a night of wear, or import your WHOOP export in Settings → Sync & data."
                                         : "Loading your history…")
             } else {
                 let lead = [rhr, hrv].first { !$0.points.isEmpty } ?? resp
-                TrendRangeBar(range: $range, sparseNote: lead.widened ? lead.caption : nil)
+                TrendRangeBar(range: rangeBinding, sparseNote: lead.widened ? lead.caption : nil)
                 let anchor = days.last.flatMap { TrendWindow.date($0.day) }
                 let whole: (Double) -> String = { "\(Int($0.rounded()))" }
                 let change = { (v: @escaping (DailyMetric) -> Double?, s: TrendSeries, unit: String, tol: Double, f: @escaping (Double) -> String) in

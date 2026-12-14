@@ -3,7 +3,7 @@ import StrandDesign
 import StrandAnalytics
 import WhoopStore
 
-// Heart-rate activation pieces shared by the Health page's Stress Monitor and the compact strip in Overview's heart-rate
+// Heart-rate activation pieces shared by the Health page's Activation section and the compact strip in Today's heart-rate
 // card (issues #16, #26; strip/axis/legend views in `HeartRateDayChart.swift`). Same pipeline (`HRActivation.timeline`) on both; neither is a stress score.
 
 enum ActivationPalette {

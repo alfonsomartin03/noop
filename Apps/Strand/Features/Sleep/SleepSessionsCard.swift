@@ -29,7 +29,7 @@ struct SleepSessionsCard: View {
     var body: some View {
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                SectionHeader("Sleep sessions", overline: "Last 3 days")
+                SectionHeader("Sleep sessions", trailing: "Last 3 days")
                 VStack(spacing: 0) {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
                         row(r, previous: i + 1 < rows.count ? rows[i + 1] : nil)

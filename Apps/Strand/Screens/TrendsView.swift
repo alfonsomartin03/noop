@@ -1,25 +1,29 @@
 import SwiftUI
 import StrandDesign
 import WhoopStore
+import StrandAnalytics
 import Foundation
 
-// MARK: - Trends
+// MARK: - Scores
 //
-// The longitudinal view: one range control, the four numbers to read first, a hero recovery chart, a uniform grid of
-// HRV / Resting HR / Day Strain charts (all NoopMetrics.chartHeight tall), and the whole history as a recovery
-// YearHeatStrip. Shared pieces and window logic live in TrendComponents.swift.
-
-// Trends: recovery hero chart, HRV/RHR/strain small multiples and a year heat strip.
+// The cross-domain longitudinal view: one range control, the four numbers to read first (each opens its domain's trends
+// on the same window), a hero recovery chart, the whole history as a recovery YearHeatStrip, WHOOP's recent cycles and
+// NOOP vs WHOOP. Per-metric charts live on the domain Trends views. Shared pieces and window logic live in
+// TrendComponents.swift.
 struct TrendsView: View {
     @EnvironmentObject var repo: Repository
+    @EnvironmentObject var router: AppRouter
     // NOTE: deliberately does NOT observe LiveState — Trends shows historical data only, and
     // observing it forced a full re-render of this subtree on every ~1 Hz live-HR tick.
 
     typealias Range = TrendRange
 
-    @State private var range: Range
+    /// Renders pass a window; in the app the router holds it, so a stat link and Back keep it.
+    private let initialRange: TrendRange?
+    private var range: Range { router.location.range ?? initialRange ?? .quarter }
+    private var rangeBinding: Binding<Range> { Binding(get: { range }, set: { router.show(range: $0) }) }
 
-    init(initialRange: TrendRange = .quarter) { _range = State(initialValue: initialRange) }
+    init(initialRange: TrendRange? = nil) { self.initialRange = initialRange }
 
     /// Windows are relative to the LATEST day with data and auto-expand when the chosen range is empty.
     private var latestDay: Date? { repo.days.last.flatMap { TrendWindow.date($0.day) } }
@@ -31,10 +35,10 @@ struct TrendsView: View {
     }
 
     var body: some View {
-        ScreenScaffold(title: "Trends", subtitle: "The thread of you over time.") {
+        ScreenScaffold(title: "Scores", subtitle: "Recovery and strain over time.") {
             if repo.days.isEmpty {
                 ComingSoon(what: repo.loaded
-                    ? "Trends need history to draw. Import your WHOOP export in Settings → Data to see weeks, months and years instantly."
+                    ? "Trends need history to draw. Import your WHOOP export in Settings → Sync & data to see weeks, months and years instantly."
                     : "Loading your history…")
             } else {
                 // Resolve each metric's window ONCE per body and pass the results
@@ -47,13 +51,13 @@ struct TrendsView: View {
                 let strain = resolve { $0.strain }
                 VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
                     VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-                        TrendRangeBar(range: $range, sparseNote: recovery.widened ? recovery.caption : nil)
+                        TrendRangeBar(range: rangeBinding, sparseNote: recovery.widened ? recovery.caption : nil)
                         summary(recovery: recovery, hrv: hrv, rhr: rhr, strain: strain)
                     }
                     heroRecovery(recovery: recovery)
-                    smallMultiples(hrv: hrv, rhr: rhr, strain: strain)
                     yearStrip
                     RecentCyclesCard()
+                    EstimateAgreementSection()
                 }
             }
         }
@@ -71,21 +75,37 @@ struct TrendsView: View {
             TrendWindow.change(repo.days, v, series: s, anchor: latestDay, unit: unit, tolerance: tol, format: f)
         }
         return TrendSummaryRow {
-            TrendStat(label: "Recovery", value: recovery.mean.map(whole), unit: "%", caption: recovery.effective.subtitle,
-                      tint: recoveryColor.map(StrandPalette.scoreInk) ?? StrandPalette.textPrimary,
-                      symbol: "bolt.heart.fill", accent: recoveryColor ?? StrandPalette.statusPositive,
-                      change: change({ $0.recovery }, recovery, "%", 2, whole))
-            TrendStat(label: "HRV", value: hrv.mean.map(whole), unit: "ms", caption: hrv.effective.subtitle,
-                      symbol: "waveform.path.ecg", accent: StrandPalette.metricPurple,
-                      change: change({ $0.avgHrv }, hrv, "ms", 2, whole))
-            TrendStat(label: "Resting HR", value: rhr.mean.map(whole), unit: "bpm", caption: rhr.effective.subtitle,
-                      symbol: "heart.fill", accent: StrandPalette.metricRose,
-                      change: change({ $0.restingHr.map(Double.init) }, rhr, "bpm", 1, whole))
-            TrendStat(label: "Day strain", value: strain.mean.map { String(format: "%.1f", $0) }, unit: "/ 21", caption: strain.effective.subtitle,
-                      tint: strainColor.map(StrandPalette.scoreInk) ?? StrandPalette.textPrimary,
-                      symbol: "flame.fill", accent: strainColor ?? StrandPalette.zone4,
-                      change: change({ $0.strain }, strain, "", 0.5, one))
+            statLink(.recovery, "Open Recovery trends on this window") {
+                TrendStat(label: "Recovery", value: recovery.mean.map(whole), unit: "%", caption: recovery.effective.subtitle,
+                          tint: recoveryColor.map(StrandPalette.scoreInk) ?? StrandPalette.textPrimary,
+                          symbol: "bolt.heart.fill", accent: recoveryColor ?? StrandPalette.statusPositive,
+                          change: change({ $0.recovery }, recovery, "%", 2, whole))
+            }
+            statLink(.recovery, "Open Recovery trends on this window") {
+                TrendStat(label: "HRV", value: hrv.mean.map(whole), unit: "ms", caption: hrv.effective.subtitle,
+                          symbol: "waveform.path.ecg", accent: StrandPalette.metricPurple,
+                          change: change({ $0.avgHrv }, hrv, "ms", 2, whole))
+            }
+            statLink(.recovery, "Open Recovery trends on this window") {
+                TrendStat(label: "Resting HR", value: rhr.mean.map(whole), unit: "bpm", caption: rhr.effective.subtitle,
+                          symbol: "heart.fill", accent: StrandPalette.metricRose,
+                          change: change({ $0.restingHr.map(Double.init) }, rhr, "bpm", 1, whole))
+            }
+            statLink(.strain, "Open Strain trends on this window") {
+                TrendStat(label: "Day strain", value: strain.mean.map { String(format: "%.1f", $0) }, unit: "/ 21", caption: strain.effective.subtitle,
+                          tint: strainColor.map(StrandPalette.scoreInk) ?? StrandPalette.textPrimary,
+                          symbol: "flame.fill", accent: strainColor ?? StrandPalette.zone4,
+                          change: change({ $0.strain }, strain, "", 0.5, one))
+            }
         }
+    }
+
+    /// A summary stat that opens its domain's trends on the same window (Back returns here with it).
+    private func statLink<Stat: View>(_ d: Domain, _ help: String, @ViewBuilder _ stat: () -> Stat) -> some View {
+        Button { router.open(.domain(d), mode: .trends, range: range) } label: { stat().contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .help(help)
+            .accessibilityHint(help)
     }
 
     // MARK: Hero — recovery over time
@@ -112,26 +132,6 @@ struct TrendsView: View {
                 ("Low", recovery.low.map(whole) ?? "—"),
                 ("Days", "\(recovery.points.count)"),
             ], accent: accent ?? StrandPalette.statusPositive)
-        }
-    }
-
-    // MARK: Small multiples — HRV / Resting HR / Day Strain
-
-    private func smallMultiples(hrv: TrendSeries, rhr: TrendSeries, strain: TrendSeries) -> some View {
-        let cols = [GridItem(.adaptive(minimum: 320), spacing: NoopMetrics.gap, alignment: .top)]
-        return VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-            SectionHeader("Daily signals", overline: "Trends", trailing: range.subtitle)
-            LazyVGrid(columns: cols, alignment: .leading, spacing: NoopMetrics.gap) {
-                TrendLineCard(title: "Heart rate variability", unit: "ms", series: hrv,
-                              gradient: TrendWindow.gradient(StrandPalette.metricPurple),
-                              valueRange: TrendWindow.valueRange(hrv.points, fallback: 20...120))
-                TrendLineCard(title: "Resting heart rate", unit: "bpm", series: rhr,
-                              gradient: TrendWindow.gradient(StrandPalette.metricRose),
-                              valueRange: TrendWindow.valueRange(rhr.points, fallback: 40...80))
-                TrendLineCard(title: "Day strain", unit: "/ 21", series: strain, gradient: StrandPalette.strainGradient,
-                              valueRange: TrendWindow.valueRange(strain.points, fallback: 0...21),
-                              format: { String(format: "%.1f", $0) })
-            }
         }
     }
 
@@ -218,3 +218,43 @@ private func previewRepo() -> Repository {
         .preferredColorScheme(.dark)
 }
 #endif
+
+/// NOOP's own estimate against the score WHOOP reported, on days with both (moved here from the old Settings ▸ Data tab: it reads
+/// across days, like the rest of Scores). Shown only once there is something to compare.
+struct EstimateAgreementSection: View {
+    @EnvironmentObject var repo: Repository
+
+    var body: some View {
+        let rows: [(String, String, EstimateAccuracy.Result?)] = [
+            ("Recovery", "points", repo.accuracy { $0.recovery }),
+            ("Strain", "of 21", repo.accuracy { $0.strain }),
+            ("Sleep", "min", repo.accuracy { $0.totalSleepMin }),
+        ]
+        if rows.contains(where: { $0.2 != nil }) {
+            VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                SectionHeader("NOOP vs WHOOP", trailing: "Formulas \(EstimateAccuracy.modelVersion)")
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("How far NOOP's own estimate is from the score WHOOP reported, on days you have both. NOOP's numbers are estimates, not WHOOP's.")
+                        .font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ForEach(rows, id: \.0) { name, unit, r in
+                        if let r {
+                            HStack {
+                                Text(name).font(StrandFont.subhead).foregroundStyle(StrandPalette.textPrimary)
+                                Spacer()
+                                Text(r.isReliable
+                                     ? "off by \(String(format: "%.1f", r.meanAbsError)) \(unit) on average · \(r.days) days"
+                                     : "needs \(EstimateAccuracy.minDays) days · have \(r.days)")
+                                    .font(StrandFont.subhead.monospacedDigit()).foregroundStyle(StrandPalette.textSecondary)
+                            }
+                        }
+                    }
+                }
+                .padding(NoopMetrics.cardPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .strandSurface()
+            }
+            .id("noop-vs-whoop")
+        }
+    }
+}

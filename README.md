@@ -6,17 +6,17 @@ The app is named **NOOP**. `Strand` remains the internal app target, Xcode schem
 
 ## What is in the app
 
-- **Today** — status and sync, tonight's bed/wake plan with the next alarm, week strip, Recovery, Sleep and Strain cards for the picked day, heart-rate day card with activation timeline and coverage, optional check-ins, and links to Health, Scores and Highlights.
-- **Recovery** — the day's score, HRV, nightly maximum HRV, resting HR, respiratory rate, SpO₂ and skin temperature with baselines and source, vitals against personal ranges as of that day, a link to that night's sleep; Trends for vitals history.
-- **Sleep** — the night's duration, stages, timeline, efficiency, consistency and performance against its target; a dated Tonight section (target, estimated seven-night debt, bed/wake recommendation, next alarm); session corrections; Trends.
+- **Today** — week strip, status and sync, Recovery, Sleep and Strain cards for the picked day, heart-rate day card with activation timeline and coverage, then tonight's bed/wake plan with the next alarm beside optional check-ins.
+- **Recovery** — the day's score, HRV, nightly maximum HRV, resting HR, respiratory rate, SpO₂ and skin temperature with baselines and source, each vital placed against your personal range as of that day (click for its history), a link to that night's sleep; Trends for vitals history.
+- **Sleep** — the night's duration, stages, timeline, efficiency, consistency and performance against its target (Night); Tonight, dated by the clock (target, estimated seven-night debt, bed/wake recommendation, next alarm, recent session corrections); Trends.
 - **Strain** — the day's load with its coverage, zone time (custom display zones or the calibrated bands, with a link to zone settings), active time, energy, steps, walking/running, workouts; Trends; Workouts (every session, labels, effort, strength sets).
-- **Health**, **Scores** and **Highlights** (opened from Today) — Fitness Scale (no number until validated), VO₂max estimate, health monitor, activation timeline (not a stress score); scores side by side over time; records and streaks.
+- **Scores**, **Health** and **Highlights** (the pill's second group) — recovery and strain over time with NOOP vs WHOOP agreement; Fitness Scale (no number until validated), VO₂max estimate, health monitor, activation timeline (not a stress score); records and streaks.
 - **Alarms** (from Today or Sleep ▸ Tonight) — strap alarms with an optional experimental smart-wake window and per-occurrence history.
-- **Settings** (gear, ⌘,) — General (strap, Bluetooth, battery alerts, profile, heart-rate zones, research capture, check-ins); Data (WHOOP ZIP/folder import, comparison with imported scores, backup/restore); Advanced (recovery diagnostics, data explorer, live strap).
+- **Settings** (gear, ⌘,) — Strap (connection, Bluetooth, battery alerts); Profile (with heart-rate zones); Sync & data (iPhone sync, WHOOP ZIP/folder import, backup/restore, recalculation, research capture); Check-ins; Advanced (recovery diagnostics, data explorer, live strap); About.
 - **Bluetooth collection** — WHOOP 4.0/5.0 protocol paths, live readings, battery status, and historical downloads. Support varies by hardware, firmware, and verified protocol capability; see the [protocol evidence](docs/reverse-engineering/README.md).
 - **Menu-bar companion** and first-run pairing/onboarding.
 
-Primary navigation is a floating pill with Today, Recovery, Sleep and Strain (⌘1–⌘4); Settings sits behind the gear (⌘,) and links return with Back (⌘[). See [architecture](docs/ARCHITECTURE.md).
+Primary navigation is a floating pill with Today, Recovery, Sleep and Strain (⌘1–⌘4), then Scores, Health and Highlights (⌘5–⌘7); Settings sits behind the gear (⌘,) and links return with Back (⌘[). See [architecture](docs/ARCHITECTURE.md).
 
 For a plain-language overview of completed work, hardware evidence, and open research, see [project progress](docs/PROJECT_PROGRESS.md).
 
@@ -39,7 +39,7 @@ See [build and test instructions](docs/BUILD.md) for command-line checks and sig
 
 ## Data and measurement
 
-Data is stored in SQLite at `OpenWhoop/whoop.sqlite` beneath the app's Application Support directory (inside its container for sandboxed builds). Settings → Data exports/restores database backups; restoring replaces local database contents and requires relaunch. Preferences stored in UserDefaults are separate from that database.
+Data is stored in SQLite at `OpenWhoop/whoop.sqlite` beneath the app's Application Support directory (inside its container for sandboxed builds). Settings → Sync & data exports/restores database backups; restoring replaces local database contents and requires relaunch. Preferences stored in UserDefaults are separate from that database.
 
 NOOP estimates and imported WHOOP scores have separate provenance. Imported scores are not validation of NOOP's algorithms. Missing observations must remain distinguishable from zero; sleep stages and derived scores are estimates, not clinical measurements. See [architecture](docs/ARCHITECTURE.md#analytics-rules), [measurement validity](docs/MEASUREMENT_VALIDITY.md), and [privacy](docs/PRIVACY_SECURITY.md).
 

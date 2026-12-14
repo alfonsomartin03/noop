@@ -233,7 +233,7 @@ lab age) exists for one person, so this checks what the model *claims* about its
 
 ## Overview activation strip (issue #16)
 
-The Overview heart-rate card shows the latest known activation state (15-min bin), a thin day strip and coverage, from the same `HRActivation.timeline` as the Stress Monitor (`ActivationViews.swift`). Labelled "not a stress score"; no-data bins stay empty. Only confirmed NOOP sessions (main, interrupted main, nap) are drawn as Asleep; an **uncertain** episode is not sleep — its bins show activation where readings exist and no data where they don't, and it adds nothing to coverage (`ActivationLoad.sleepIntervals`, hosted `ActivationLoadTests`).
+The Overview heart-rate card shows the latest known activation state (15-min bin), a thin day strip and coverage, from the same `HRActivation.timeline` as the Health page's Activation section (`ActivationViews.swift`). Labelled "not a stress score"; no-data bins stay empty. Only confirmed NOOP sessions (main, interrupted main, nap) are drawn as Asleep; an **uncertain** episode is not sleep — its bins show activation where readings exist and no data where they don't, and it adds nothing to coverage (`ActivationLoad.sleepIntervals`, hosted `ActivationLoadTests`).
 
 ## Nightly skin-temperature change (`skin-temp-night-v2`, implemented 2026-11-16, **not validated**)
 
@@ -284,7 +284,7 @@ reference thermometer. 4.0 ADC counts have no verified conversion and are never 
 
 Personal ranges describe the wearer's usual values. They are not clinical reference ranges or diagnoses.
 
-## Stress Monitor — heart-rate activation timeline (implemented); stress score — **unavailable**
+## Activation — heart-rate activation timeline (implemented; the Health page section was headed "Stress Monitor" before 2.1); stress score — **unavailable**
 
 Methods considered for a stress score:
 

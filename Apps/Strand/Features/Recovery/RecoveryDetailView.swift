@@ -29,6 +29,10 @@ struct RecoveryDetailView: View {
     @State private var maxHRV: Repository.NightlyMaxHRVResult?
     /// The night `maxHRV` belongs to: a refresh of the same night keeps the shown value until the new one arrives.
     @State private var maxHRVDay: String?
+    /// The Health Monitor as this morning would have read it (only nights up to the shown day, stale past the limit):
+    /// each vital tile carries its range line and opens the same history sheet as Health.
+    @State private var monitor: HealthMonitorSummary?
+    @State private var monitorDetail: HealthMetricReading?
 
     /// The shown HRV with the source it ACTUALLY came from and that source's history (field-level; issue #17 review: a day
     /// with an imported recovery but no imported HRV shows NOOP's HRV and must be judged against NOOP's baseline).
@@ -74,31 +78,33 @@ struct RecoveryDetailView: View {
             }
             DetailGrid {
                 let hrv = hrvCaption(d)
-                DetailTile(title: "Heart rate variability", value: d?.avgHrv.map { "\(Int($0.rounded()))" }, unit: "ms",
-                         caption: hrv.0, captionColor: hrv.1, tint: StrandPalette.metricPurple, spark: spark(hrvReading))
+                vital(.hrv, DetailTile(title: "Heart rate variability", value: d?.avgHrv.map { "\(Int($0.rounded()))" }, unit: "ms",
+                         caption: hrv.0, captionColor: hrv.1, tint: StrandPalette.metricPurple, spark: spark(hrvReading),
+                         details: monitorLines(.hrv)))
                 DetailTile(title: "Nightly maximum HRV (NOOP)", value: maxHRVValue, unit: maxHRVValue == nil ? nil : "ms",
                          caption: maxHRVCaption, tint: StrandPalette.metricPurple, details: maxHRVDetails)
                 let rhr = versus(d?.restingHr.map(Double.init), DayMath.baseline(days, before: key) { $0.restingHr.map(Double.init) },
                                  unit: "bpm", higherIsBetter: false)
-                DetailTile(title: "Resting heart rate", value: d?.restingHr.map(String.init), unit: "bpm",
+                vital(.restingHR, DetailTile(title: "Resting heart rate", value: d?.restingHr.map(String.init), unit: "bpm",
                          caption: rhr?.0, captionColor: rhr?.1 ?? StrandPalette.textSecondary, tint: StrandPalette.metricRose,
-                         spark: DayMath.series(days, upTo: key) { $0.restingHr.map(Double.init) })
+                         spark: DayMath.series(days, upTo: key) { $0.restingHr.map(Double.init) }, details: monitorLines(.restingHR)))
                 let resp = versus(d?.respRateBpm, DayMath.baseline(days, before: key) { $0.respRateBpm }, unit: "br/min",
                                   decimals: 1, higherIsBetter: nil)
-                DetailTile(title: "Respiratory rate", value: d?.respRateBpm.map { String(format: "%.1f", $0) }, unit: "br/min",
+                vital(.respiratoryRate, DetailTile(title: "Respiratory rate", value: d?.respRateBpm.map { String(format: "%.1f", $0) }, unit: "br/min",
                          caption: resp?.0, tint: StrandPalette.accent,
-                         spark: DayMath.series(days, upTo: key) { $0.respRateBpm })
-                DetailTile(title: "Blood oxygen", value: d?.spo2Pct.map { String(format: "%.0f", $0) }, unit: "%",
+                         spark: DayMath.series(days, upTo: key) { $0.respRateBpm }, details: monitorLines(.respiratoryRate)))
+                vital(.spo2, DetailTile(title: "Blood oxygen", value: d?.spo2Pct.map { String(format: "%.0f", $0) }, unit: "%",
                          caption: d?.spo2Pct == nil ? "Not reported for this night" : "Average during sleep",
-                         tint: StrandPalette.metricCyan, spark: DayMath.series(days, upTo: key) { $0.spo2Pct })
+                         tint: StrandPalette.metricCyan, spark: DayMath.series(days, upTo: key) { $0.spo2Pct },
+                         details: monitorLines(.spo2)))
                 // WHOOP's export is absolute wrist °C; NOOP stores a change from baseline. Never show one as the other.
                 // The field's own source picks unit style and label; an unresolvable source shows no value rather than a guess.
                 let temp = tempReading
-                DetailTile(title: "Skin temperature",
+                vital(.skinTemp, DetailTile(title: "Skin temperature",
                          value: temp.map { String(format: $0.source == .imported ? "%.1f" : "%+.1f", $0.value) }, unit: temp == nil ? nil : "°C",
                          caption: temp == nil ? (d?.skinTempDevC == nil ? "Not reported for this night" : "Unavailable: source of this value is unknown")
                              : temp!.source == .imported ? "Wrist temperature (WHOOP import)" : "Change from your baseline (NOOP)",
-                         tint: StrandPalette.metricAmber, spark: spark(temp))
+                         tint: StrandPalette.metricAmber, spark: spark(temp), details: monitorLines(.skinTemp)))
                 let sleepTile = DetailTile(title: "Sleep", value: d?.totalSleepMin.map { DayMath.hm($0) },
                          caption: d?.efficiency.map { String(format: "%.0f%% efficiency", $0) } ?? "No sleep recorded",
                          tint: StrandPalette.sleepLight, spark: DayMath.series(days, upTo: key) { $0.totalSleepMin },
@@ -123,6 +129,40 @@ struct RecoveryDetailView: View {
             guard !Task.isCancelled else { return }
             maxHRV = result
             maxHRVDay = key
+        }
+        .task(id: "\(repo.dataVersion)-\(repo.estimates.count)-\(repo.official.count)-\(key)") {
+            guard !key.isEmpty else { monitor = nil; return }
+            let inputs = await repo.healthInputs()
+            let s = await Task.detached(priority: .userInitiated) {
+                HealthMonitor.summary(noop: inputs.noop, imported: inputs.imported, today: key)
+            }.value
+            guard !Task.isCancelled else { return }
+            monitor = s
+        }
+        .sheet(item: Binding(get: { monitorDetail.map(MetricDetailItem.init) }, set: { monitorDetail = $0?.reading })) {
+            HealthMetricDetail(reading: $0.reading)
+        }
+    }
+
+    private func reading(_ m: HealthMetric) -> HealthMetricReading? { monitor?.readings.first { $0.metric == m } }
+
+    /// The Health Monitor's verdict for this vital, as of the shown day. HRV's own caption already places the value in the
+    /// personal range, so it only adds a line when the monitor can't (stale, building, nothing stored).
+    private func monitorLines(_ m: HealthMetric) -> [String] {
+        guard let r = reading(m) else { return [] }
+        if m == .hrv { return r.status.isUsable ? [] : [r.monitorStatus] }
+        return [r.monitorStatus, r.monitorCaption]
+    }
+
+    /// A vital tile that opens its history and personal range (the Health Monitor detail) when there is a reading.
+    @ViewBuilder private func vital(_ m: HealthMetric, _ tile: DetailTile) -> some View {
+        if let r = reading(m) {
+            Button { monitorDetail = r } label: { tile.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .help("History and personal range")
+                .accessibilityHint("Opens history and personal range")
+        } else {
+            tile
         }
     }
 

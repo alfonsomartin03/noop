@@ -75,7 +75,7 @@ enum LaunchMode {
     }
     /// Fixture only: `-noop.fixture.appearance dark|light` forces the app's appearance (system setting otherwise).
     static var fixtureAppearance: String? { fixtureStore == nil ? nil : UserDefaults.standard.string(forKey: "noop.fixture.appearance") }
-    /// Fixture only: `-noop.fixture.mode day|trends|workouts` picks the domain page's view.
+    /// Fixture only: `-noop.fixture.mode day|tonight|trends|workouts` picks the domain page's view.
     static var fixtureMode: String? { fixtureStore == nil ? nil : UserDefaults.standard.string(forKey: "noop.fixture.mode") }
     static var fixtureDay: String? { fixtureStore == nil ? nil : UserDefaults.standard.string(forKey: "noop.fixture.day") }
 }

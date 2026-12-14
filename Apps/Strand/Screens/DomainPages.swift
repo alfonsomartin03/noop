@@ -6,7 +6,8 @@ import WhoopStore
 // MARK: - Domain pages
 //
 // Recovery, Sleep and Strain each own one page: the selected day first (score, then supporting values, then actions),
-// its history one switch away. The day is the router's shared selected day, so Today, the three domains and Back all
+// its history one switch away. Sleep also owns Tonight, the clock's upcoming night, as its own view so the selected night
+// and tonight's plan never share a page. The day is the router's shared selected day, so Today, the three domains and Back all
 // agree on it. History views load only when their switch is on: opening Today or a Day view never reads all history.
 
 struct DomainPage: View {
@@ -25,6 +26,7 @@ struct DomainPage: View {
             Group {
                 switch mode {
                 case .day: dayView
+                case .tonight: SleepTonightPage()
                 case .trends: trendsView
                 case .workouts: WorkoutsView()
                 }
@@ -33,7 +35,7 @@ struct DomainPage: View {
         }
     }
 
-    // Title, view switch, then (Day only) the date it shows.
+    // Title, view switch, then (Day only) the date it shows; Tonight names its night itself.
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 16) {
@@ -43,7 +45,7 @@ struct DomainPage: View {
                 Spacer()
                 SegmentedPillControl(DomainMode.modes(for: domain),
                                      selection: Binding(get: { mode }, set: { router.show(mode: $0) }),
-                                     title: "\(domain.rawValue) view", controlSize: .small) { $0.rawValue }
+                                     title: "\(domain.rawValue) view", controlSize: .small) { $0.label(for: domain) }
                     .fixedSize()
             }
             if mode == .day {
@@ -63,11 +65,16 @@ struct DomainPage: View {
         }
     }
 
+    /// The trend window lives in the router, so a link from Scores keeps its window and Back restores it.
+    private var range: Binding<TrendRange> {
+        Binding(get: { router.location.range ?? .month }, set: { router.show(range: $0) })
+    }
+
     @ViewBuilder private var trendsView: some View {
         switch domain {
-        case .recovery: VitalsTrendsView()
-        case .sleep: SleepTrendsView()
-        case .strain: ActivityTrendsView()
+        case .recovery: VitalsTrendsView(range: range)
+        case .sleep: SleepTrendsView(range: range)
+        case .strain: ActivityTrendsView(range: range)
         }
     }
 }
@@ -81,10 +88,9 @@ private struct RecoveryDayPage: View {
 
     var body: some View {
         ScreenScaffold(title: "Recovery", anchor: router.location.anchor) {
+            // The vital tiles carry the Health Monitor as that morning would have read it (only nights up to `day`).
             RecoveryDetailView(day: repo.metric(day), days: repo.days, official: repo.isOfficial(day),
                                openSleep: { router.open(.domain(.sleep), day: day) })
-            // As that morning would have read it: only nights up to `day`, stale beyond the limit.
-            HealthMonitorSection(asOf: day, title: "Vitals vs your range")
         }
     }
 }
@@ -98,6 +104,15 @@ private struct SleepDayPage: View {
         ScreenScaffold(title: "Sleep", anchor: router.location.anchor) {
             SectionHeader(DayKey.nightName(day), trailing: day == repo.today?.day ? "Last night" : nil)
             SleepDetailView(day: repo.metric(day), days: repo.days)
+        }
+    }
+}
+
+/// Sleep ▸ Tonight: the clock's upcoming night (target, debt, bed and wake times, next alarm) and the recent sessions to
+/// correct. Nothing here follows the selected day.
+private struct SleepTonightPage: View {
+    var body: some View {
+        ScreenScaffold(title: "Tonight") {
             TonightSection()
             SleepSessionsCard()
         }
@@ -123,7 +138,9 @@ struct TonightSection: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { ctx in
             VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-                SectionHeader("Tonight", trailing: DayKey.tonightTitle(now: ctx.date))
+                Text(DayKey.tonightTitle(now: ctx.date))
+                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(StrandPalette.textSecondary)
+                    .accessibilityLabel("Tonight, \(DayKey.tonightTitle(now: ctx.date))")
                 TonightSleepCard(openSleep: nil)
                 SleepPlanRow()
             }

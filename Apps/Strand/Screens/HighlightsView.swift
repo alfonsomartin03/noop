@@ -8,6 +8,7 @@ import WhoopStore
 
 struct HighlightsView: View {
     @EnvironmentObject var repo: Repository
+    @EnvironmentObject var router: AppRouter
     @State private var inputs: [HighlightSource: HighlightInputs]?
     @AppStorage("noop.highlights.range") private var rangeRaw = HighlightRange.month1.rawValue
     @AppStorage("noop.highlights.source") private var sourceRaw = ""
@@ -20,7 +21,7 @@ struct HighlightsView: View {
 
     var body: some View {
         HighlightsContent(inputs: inputs, range: Binding(get: { HighlightRange(rawValue: rangeRaw) ?? .month1 }, set: { rangeRaw = $0.rawValue }),
-                          sourceRaw: $sourceRaw)
+                          sourceRaw: $sourceRaw, openDay: { router.open(.today, day: $0) })
             .task(id: reloadKey) {
                 let loaded = await repo.highlightInputs()
                 inputs = loaded
@@ -32,6 +33,8 @@ struct HighlightsContent: View {
     let inputs: [HighlightSource: HighlightInputs]?
     @Binding var range: HighlightRange
     @Binding var sourceRaw: String
+    /// Opens a record's day in the app (Today on that date, Back returns here); nil in renders.
+    var openDay: ((String) -> Void)? = nil
     @State private var result: DataHighlights?
     @State private var supporting: SupportingDay?
 
@@ -54,7 +57,7 @@ struct HighlightsContent: View {
                 ComingSoon(what: "Loading your history…")
             } else if available.isEmpty {
                 StrandNotice(symbol: "trophy", title: "No highlights yet",
-                             message: "Records and streaks appear once NOOP has scored some completed days from your strap, or after you import a WHOOP export in Settings → Data.",
+                             message: "Records and streaks appear once NOOP has scored some completed days from your strap, or after you import a WHOOP export in Settings → Sync & data.",
                              tint: StrandPalette.textSecondary)
             } else {
                 controls
@@ -82,7 +85,7 @@ struct HighlightsContent: View {
             let h = await Task.detached(priority: .userInitiated) { DataHighlights.compute(i, source: s, range: r, today: today) }.value
             withAnimation(StrandMotion.respecting(StrandMotion.gentle)) { result = h }
         }
-        .sheet(item: $supporting) { SupportingDaySheet(item: $0) }
+        .sheet(item: $supporting) { SupportingDaySheet(item: $0, openDay: openDay) }
     }
 
     // MARK: Controls
@@ -90,7 +93,7 @@ struct HighlightsContent: View {
     private var controls: some View {
         HStack(spacing: 12) {
             SegmentedPillControl(HighlightRange.allCases, selection: $range, title: "Highlights range", appearance: .quiet,
-                                 spokenLabel: { $0 == .allTime ? "All time" : $0 == .month1 ? "1 month" : "3 months" }) { $0.rawValue }
+                                 spokenLabel: { $0 == .allTime ? "All time" : $0 == .month1 ? "1 month" : "3 months" }) { $0 == .allTime ? "All" : $0.rawValue }
             Spacer(minLength: 12)
             if available.count > 1 {
                 SegmentedPillControl(available, selection: Binding(get: { source }, set: { sourceRaw = $0.rawValue }),
@@ -351,6 +354,7 @@ struct SupportingDay: Identifiable {
 
 struct SupportingDaySheet: View {
     let item: SupportingDay
+    var openDay: ((String) -> Void)? = nil
     @EnvironmentObject var repo: Repository
     @Environment(\.dismiss) private var dismiss
     @State private var row: DailyMetric?
@@ -364,6 +368,10 @@ struct SupportingDaySheet: View {
                     Text("\(HighlightsContent.long(item.day)) · \(item.source.label)").font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
                 }
                 Spacer()
+                if let openDay {
+                    Button("Open day") { dismiss(); openDay(item.day) }.buttonStyle(.strandSecondary)
+                        .help("Show this day on Today")
+                }
                 Button("Done") { dismiss() }.buttonStyle(.strandSecondary).keyboardShortcut(.cancelAction)
             }
             if let r = row {

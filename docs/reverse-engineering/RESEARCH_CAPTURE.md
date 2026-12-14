@@ -3,7 +3,7 @@
 What NOOP keeps on this Mac besides the database, and how to back it up, restore and replay it. Paths are inside
 the app's sandbox: `~/Library/Containers/com.noopapp.noop/Data/Library/Application Support/OpenWhoop/`.
 
-| Item | What it is | Written when | Backed up by Settings ▸ Data export? |
+| Item | What it is | Written when | Backed up by Settings ▸ Sync & data export? |
 | --- | --- | --- | --- |
 | `whoop.sqlite` (+ `-wal`, `-shm`) | All decoded data, scores, imports | Always | **Yes** (export / restore-by-replacement) |
 | `undecoded-history/YYYY-MM-DD.jsonl` | History records NOOP cannot decode (e.g. v0x1a optical), flushed before the chunk is acked | Always, never pruned | No |
@@ -24,7 +24,7 @@ Files are named by **UTC** day. Each line: `t` (Mac receive time), `type`, `vers
 ## Restore
 
 1. Quit NOOP.
-2. Database: Settings ▸ Data ▸ restore a backup (replaces the DB, relaunches), or put the copy back as
+2. Database: Settings ▸ Sync & data ▸ restore a backup (replaces the DB, relaunches), or put the copy back as
    `whoop.sqlite` and delete `whoop.sqlite-wal`/`-shm`.
 3. Archives: copy the folders back. Appending continues in the same per-day files.
 4. Preferences: `defaults import com.noopapp.noop /path/noop-prefs.plist`.
