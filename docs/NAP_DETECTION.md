@@ -1,6 +1,6 @@
 # Nap detection (issue #19)
 
-Status: **audit + one evidence fix implemented and unit-tested (`nap-evidence-v2`, `sessions-v2`; low-evidence spans stay correctable). No labelled real-world evaluation has been run**, so no accuracy improvement is claimed. Code: `SleepStager.detectSleep` (episodes, nap evidence), `SleepSessionClassifier` (primary / nap / uncertain labels).
+Status: **audit + evidence fixes implemented and unit-tested (`nap-evidence-v2`/`v3`, `sessions-v2`; low-evidence spans stay correctable). No labelled real-world evaluation has been run**, so no accuracy improvement is claimed. Code: `SleepStager.detectSleep` (episodes, nap evidence), `SleepSessionClassifier` (primary / nap / uncertain labels).
 
 ## What other wearables document
 
@@ -61,6 +61,13 @@ Failure cases found (reproduced in `SleepStagerTests`):
 - Main-sleep detection is unchanged. Both version strings are part of `IncrementalScorer.algorithmKey`, so stored days re-score once. Imported sleep is untouched (separate identity).
 - Limits: the sleep screen can only act on sessions the detector emitted. There is **no way to add a sleep where no still span was detected** (an earlier version of this document suggested otherwise); a real nap during a strap dropout with movement artefacts is still missed. In the app the uncertain row has not been visually checked.
 - Trade-off: a real nap during an HR dropout is now shown as uncertain until confirmed, instead of counted automatically.
+
+## Change: `nap-evidence-v3` (deep-stillness naps, 2026-12-15)
+
+- Failure found: a wearer-reported afternoon nap (end ≈ 17:00, onset unknown; `retrospective_approximate`) was missed. Its still run (50 min, quiet fraction 1.00, HR in 94 % of samples' minutes) had median HR 64 against an awake-moving reference of 65 (dip 0.015, under both `fragmentMinHRDip` and `napMinHRDip`), while the wearer's sleeping level was 53. The waking-HR dip fails when resting desk HR is close to nap HR.
+- Rule: a nap-length still run (≥ `napMinMin`, < `mainMinMin`) that no accepted span covers is a nap when its quiet fraction ≥ `napMinQuietFrac`, HR covers ≥ `napMinHRCoverage` of its minutes, median HR is inside the existing sleeping band (sleeping level + max(12 bpm, 25 %)), and ≥ `napDeepStillMinFrac` (0.90) of its gravity minutes have no sample-to-sample change ≥ `napDeepStillThresholdG` (5 mg). No sleeping-HR reference → no deep-stillness path. Main sleep is unchanged (the path only appends non-overlapping naps).
+- Evidence (one wearer's SQLite-backup copy, 2026-11-01 → 2026-12-15, aggregates only): every night still run had a deep-still fraction ≤ 0.88 (n = 56), every other daytime still run ≤ 0.78 (n = 9); the reported nap had 0.94. Replay through `AnalyticsEngine.analyzeDay` over the same 45 days: the only change is the reported nap (now a nap, 16:05–16:55 — the 15-min stillness window places onset a few minutes late); the earlier confirmed nap is unchanged; no other nap appeared. One positive event tuned on in-sample: no accuracy claim, and quiet wake while lying perfectly still with HR near sleeping level remains a possible false positive.
+- Tests: `SleepStagerTests.testDeeplyStillNapWithoutWakingHRDipIsANap`, `testQuietButNotDeeplyStillLowDipSpanIsNotANap`, `testDeeplyStillSpanAboveSleepingBandIsNotANap`. The version is part of `IncrementalScorer.algorithmKey`, so stored days re-score once.
 
 ## Real-data replay (first v2 cut, 2026-11-13)
 

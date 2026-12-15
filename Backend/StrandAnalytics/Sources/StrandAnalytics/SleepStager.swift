@@ -169,8 +169,16 @@ public enum SleepStager {
     /// a candidate is emitted with `lowEvidence` = true: the classifier holds it as `uncertain` (counted nowhere), so a
     /// stored user correction still has a span to act on after rescoring.
     public static let napMinHRCoverage: Double = 0.5
+    /// Deep-stillness naps (v3): a nap-length span that fails ONLY the waking-HR dip is still a nap when the body is
+    /// almost motionless minute after minute and its HR sits in the wearer's own sleeping band. A wearer whose resting
+    /// desk HR is close to their nap HR shows no dip versus "awake moving" HR (2026-12-15: 50 min, HR 64 vs 65 awake,
+    /// sleeping level 53), yet the strap barely moved: 94% of minutes had no sample-to-sample gravity change ≥ 5 mg,
+    /// against ≤ 88% on every night and ≤ 78% on every other daytime still span of the preceding 45 days. One wearer, one
+    /// wearer-reported nap with approximate times: a heuristic, not a validated threshold.
+    public static let napDeepStillThresholdG: Double = 0.005
+    public static let napDeepStillMinFrac: Double = 0.90
     /// Versioned nap-evidence rules; part of the scoring algorithm key so stored days re-score when it changes.
-    public static let napDetectionVersion = "nap-evidence-v2"
+    public static let napDetectionVersion = "nap-evidence-v3"
     /// Versioned main-sleep acceptance: the motion (quiet-minute) statistic of a bridged span is the observed-minute
     /// weighted quiet fraction of its constituent fragments, excluding the wake/missing gaps between them. Part of the
     /// scoring algorithm key so stored days (including stored "no sleep" results) re-score without new raw data.
@@ -651,6 +659,23 @@ public enum SleepStager {
             if let ref = awakeRef, ref > 0 { return 1.0 - m / ref >= napNoReferenceMinHRDip }
             return true
         }
+        // Deep-stillness naps (`napDeepStillMinFrac`): only alongside a sleeping-HR reference, only nap-length still runs
+        // that no accepted span covers, and with HR across most of the span (an off-wrist strap is just as still).
+        if let lvl = sleepLevel {
+            for p in runs where p.stage == "sleep" {
+                let durMin = (p.end - p.start) / 60
+                guard durMin >= napMinMin, durMin < mainMinMin,
+                      !joined.contains(where: { $0.p.start < p.end && $0.p.end > p.start }),
+                      (grid.quietFraction(p.start, p.end) ?? 0) >= napMinQuietFrac,
+                      hrMinuteCoverage(hrS, start: p.start, end: p.end) >= napMinHRCoverage,
+                      let m = median(rowsBetween(hrS, start: p.start, end: p.end) { $0.ts }.map { Double($0.bpm) }),
+                      m <= lvl + max(12, 0.25 * lvl),
+                      (deepStillFraction(grav, deltas, start: p.start, end: p.end) ?? 0) >= napDeepStillMinFrac
+                else { continue }
+                joined.append((p, .nap))
+            }
+            joined.sort { $0.p.start < $1.p.start }
+        }
 
         var sessions: [SleepSession] = []
         for (p, kind) in joined {
@@ -668,6 +693,21 @@ public enum SleepStager {
         }
         sessions.sort { $0.start < $1.start }
         return sessions
+    }
+
+    /// Share (0…1) of the span's gravity minutes whose largest sample-to-sample change stays under
+    /// `napDeepStillThresholdG`; nil when the span has no gravity. `deltas` is `gravityDeltas(grav)` (same order).
+    static func deepStillFraction(_ grav: [GravitySample], _ deltas: [Double], start: Int, end: Int) -> Double? {
+        var lo = 0, hi = grav.count
+        while lo < hi { let mid = (lo + hi) / 2; if grav[mid].ts < start { lo = mid + 1 } else { hi = mid } }
+        var maxByMinute: [Int: Double] = [:]
+        var i = lo
+        while i < grav.count, grav[i].ts <= end {
+            maxByMinute[grav[i].ts / 60] = max(maxByMinute[grav[i].ts / 60] ?? 0, deltas[i])
+            i += 1
+        }
+        guard !maxByMinute.isEmpty else { return nil }
+        return Double(maxByMinute.values.filter { $0 < napDeepStillThresholdG }.count) / Double(maxByMinute.count)
     }
 
     /// Share (0…1) of the span's whole minutes holding at least one HR sample.
