@@ -268,6 +268,43 @@ final class SleepStagerTests: XCTestCase {
         XCTAssertFalse(s.contains(where: \.lowEvidence))
     }
 
+    // MARK: deep-stillness naps (nap-evidence-v3)
+
+    /// Awake HR barely above nap HR (no waking-HR dip), a night at 52 bpm, then a 60-min still span at `napBPM`.
+    /// `jitterG` > 0 makes the span quiet (under the 0.02 g quiet threshold) but not deeply still.
+    private func dayWithLowDipNap(napBPM: Int, awakeBPM: Int = 66, jitterG: Double = 0) -> [SleepSession] {
+        let start = 12_000_000
+        let day = 4 * 3600, night = 7 * 3600, gap = 3 * 3600, nap = 60 * 60
+        var grav = activeGravity(start: start, durationS: day)
+        var hr = hrStream(start: start, durationS: day, bpm: awakeBPM)
+        grav += stillGravity(start: start + day, durationS: night)
+        hr += hrStream(start: start + day, durationS: night, bpm: 52)
+        let after = start + day + night
+        grav += activeGravity(start: after, durationS: gap)
+        hr += hrStream(start: after, durationS: gap, bpm: awakeBPM)
+        let napStart = after + gap
+        grav += (0..<nap).map { GravitySample(ts: napStart + $0, x: $0 % 2 == 0 ? 0 : jitterG, y: 0, z: 1.0) }
+        hr += hrStream(start: napStart, durationS: nap, bpm: napBPM)
+        grav += activeGravity(start: napStart + nap, durationS: 3600)
+        hr += hrStream(start: napStart + nap, durationS: 3600, bpm: awakeBPM)
+        return SleepStager.detectSleep(hr: hr, gravity: grav)
+    }
+
+    func testDeeplyStillNapWithoutWakingHRDipIsANap() {
+        // 2026-12-15 shape: nap HR 63 vs 66 awake (4.5% dip, under the 10% bar) but within the sleeping band (52 + 13).
+        XCTAssertEqual(dayWithLowDipNap(napBPM: 63).map(\.kind), [.main, .nap])
+    }
+
+    func testQuietButNotDeeplyStillLowDipSpanIsNotANap() {
+        // Same HR, but 10 mg of movement every second: quiet by the 20 mg bar, not deeply still.
+        XCTAssertEqual(dayWithLowDipNap(napBPM: 63, jitterG: 0.01).map(\.kind), [.main])
+    }
+
+    func testDeeplyStillSpanAboveSleepingBandIsNotANap() {
+        // Lying perfectly still awake: HR 70 is far above the sleeping level 52 (+13 tolerance).
+        XCTAssertEqual(dayWithLowDipNap(napBPM: 70, awakeBPM: 72).map(\.kind), [.main])
+    }
+
     // MARK: low-evidence spans and user corrections (issue #19 review, P1)
 
     private func analyze(_ d: (hr: [HRSample], grav: [GravitySample], spanStart: Int), corrections: [SleepCorrection]) -> AnalyticsEngine.DayResult {
