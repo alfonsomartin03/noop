@@ -29,6 +29,8 @@ struct SettingsHub: View {
             }
         }
         .onAppear { if let p = SettingsPage.forAnchor(router.location.anchor) { raw = p.rawValue } }
+        // A link while Settings is already open (the battery badge from Profile) switches section too.
+        .onChange(of: router.location.anchor) { a in if let p = SettingsPage.forAnchor(a) { raw = p.rawValue } }
     }
 
     private var sectionList: some View {
