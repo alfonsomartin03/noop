@@ -749,4 +749,97 @@ extension AlarmControllerTests {
         XCTAssertEqual(link.sent.count, before + 1)
         XCTAssertEqual(link.last?.cmd, .get)
     }
+
+    // MARK: just the next alarm
+
+    /// 05:00 today, a 07:00 every-day exact alarm, no strap.
+    private func nextOnlySetup() -> (AlarmController, Clock, AlarmSpec) {
+        let start = Calendar.current.date(bySettingHour: 5, minute: 0, second: 0, of: Date())!
+        let clock = Clock(start)
+        let a = AlarmController(defaults: defaults, now: { clock.now }, notifier: FakeNotifier())
+        a.attach(link: FakeLink())
+        let spec = AlarmSpec(hour: 7, minute: 0, weekdays: Set(1...7))
+        a.save(spec)
+        return (a, clock, spec)
+    }
+    private func decided(_ a: AlarmController, _ key: String) -> Bool {
+        a.history.contains { $0.occurrenceId == key && $0.kind == AlarmHistoryKind.decision }
+    }
+
+    func testNextOnlyChangeRingsOnceThenTheScheduleCarriesOn() throws {
+        let (a, clock, spec) = nextOnlySetup()
+        let usual = try XCTUnwrap(a.next)
+        var edited = spec; edited.hour = 6
+        XCTAssertTrue(a.saveNextOnly(edited))
+        XCTAssertEqual(a.alarms.first { $0.id == spec.id }, spec, "the schedule itself is unchanged")
+        let once = try XCTUnwrap(a.next)
+        XCTAssertNotEqual(once.alarmId, spec.id)
+        XCTAssertEqual(once.deadline, usual.deadline.addingTimeInterval(-3600))
+        at(a, clock, once.deadline.addingTimeInterval(1))
+        XCTAssertTrue(decided(a, AlarmController.key(once)))
+        XCTAssertEqual(a.alarms, [spec], "the one-off is removed once it rang")
+        a.dismissPendingFallback()
+        // The usual 07:00 that day stays silent; tomorrow's rings as scheduled.
+        at(a, clock, usual.deadline.addingTimeInterval(1))
+        XCTAssertFalse(decided(a, AlarmController.key(usual)))
+        let n = try XCTUnwrap(a.next)
+        XCTAssertEqual(n.alarmId, spec.id)
+        XCTAssertGreaterThan(n.deadline, usual.deadline.addingTimeInterval(23 * 3600))
+    }
+
+    func testNextOnlyIsOfferedOnlyForASwitchedOnScheduleAndAFutureTime() {
+        let (a, _, spec) = nextOnlySetup()
+        var passed = spec; passed.hour = 4; passed.minute = 30
+        XCTAssertTrue(a.offersNextOnly(passed))
+        XCTAssertNil(a.nextOnlyOverride(for: passed), "04:30 has already passed on the next alarm's day")
+        XCTAssertFalse(a.saveNextOnly(passed))
+        var days = spec; days.weekdays = [2, 3]
+        XCTAssertFalse(a.offersNextOnly(days), "a day change is a schedule change")
+        XCTAssertFalse(a.offersNextOnly(AlarmSpec(hour: 6, minute: 0)), "a new alarm")
+        let once = AlarmSpec(hour: 8, minute: 0); a.save(once)
+        XCTAssertFalse(a.offersNextOnly(once), "a one-off alarm")
+        var off = spec; off.enabled = false; a.save(off)
+        XCTAssertFalse(a.offersNextOnly(off))
+    }
+
+    func testSavingNextOnlyAgainReplacesTheSameDay() throws {
+        let (a, _, spec) = nextOnlySetup()
+        var e = spec; e.hour = 6; a.saveNextOnly(e)
+        let first = try XCTUnwrap(a.override(of: spec.id))
+        e.hour = 6; e.minute = 30; a.saveNextOnly(e)
+        XCTAssertEqual(a.alarms.count, 2)
+        XCTAssertEqual(a.override(of: spec.id)?.id, first.id)
+        XCTAssertEqual(a.override(of: spec.id)?.onlyOn, first.onlyOn)
+        XCTAssertEqual(a.override(of: spec.id)?.minute, 30)
+    }
+
+    func testSwitchingOffOrDeletingTheOneOffBringsTheUsualAlarmBack() throws {
+        let (a, _, spec) = nextOnlySetup()
+        let usual = try XCTUnwrap(a.next)
+        var e = spec; e.hour = 6; a.saveNextOnly(e)
+        var o = try XCTUnwrap(a.override(of: spec.id))
+        o.enabled = false; a.save(o)
+        XCTAssertEqual(a.next, usual)
+        a.delete(o.id)
+        XCTAssertEqual(a.next, usual)
+        a.saveNextOnly(e)
+        a.delete(spec.id)
+        XCTAssertTrue(a.alarms.isEmpty, "deleting the schedule removes its one-off")
+        XCTAssertNil(a.next)
+    }
+
+    func testOneOffSurvivesRestartAndExpiresWithItsDay() throws {
+        let (a, clock, spec) = nextOnlySetup()
+        var e = spec; e.hour = 6; a.saveNextOnly(e)
+        let once = try XCTUnwrap(a.next)
+        let b = AlarmController(defaults: defaults, now: { clock.now }, notifier: FakeNotifier())
+        b.attach(link: FakeLink())
+        XCTAssertEqual(b.next, once)
+        // NOOP not running until the next afternoon: the one-off is retired, the schedule carries on.
+        clock.now = once.deadline.addingTimeInterval(30 * 3600)
+        let c = AlarmController(defaults: defaults, now: { clock.now }, notifier: FakeNotifier())
+        c.attach(link: FakeLink())
+        XCTAssertEqual(c.alarms, [spec])
+        XCTAssertEqual(c.next?.alarmId, spec.id)
+    }
 }

@@ -10,7 +10,7 @@ struct AlarmsView: View {
     var body: some View { AlarmsContent(alarms: model.alarms) }
 }
 
-private struct AlarmsContent: View {
+struct AlarmsContent: View {
     @EnvironmentObject var live: LiveState
     @ObservedObject var alarms: AlarmController
     @State private var editing: AlarmSpec?
@@ -33,13 +33,24 @@ private struct AlarmsContent: View {
                 if alarms.alarms.isEmpty {
                     emptyCard
                 } else {
-                    ForEach(alarms.alarms) { a in row(a) }
+                    ForEach(Self.listed(alarms.alarms)) { a in row(a) }
                 }
                 AlarmHistorySection(alarms: alarms)
                 howItRings
             }
         }
-        .sheet(item: $editing) { a in AlarmEditor(alarm: a, isNew: !alarms.alarms.contains { $0.id == a.id }) { alarms.save($0) } }
+        .sheet(item: $editing) { a in
+            AlarmEditor(alarm: a, isNew: !alarms.alarms.contains { $0.id == a.id }, save: { alarms.save($0) },
+                        nextOnly: { alarms.offersNextOnly($0) ? .init(override: alarms.nextOnlyOverride(for: $0)) : nil },
+                        saveNextOnly: { alarms.saveNextOnly($0) })
+        }
+    }
+
+    /// Each repeating alarm followed by the one-day override replacing its next occurrence.
+    static func listed(_ all: [AlarmSpec]) -> [AlarmSpec] {
+        let ids = Set(all.map(\.id))
+        return all.filter { !$0.isOverride }.flatMap { a in [a] + all.filter { $0.replaces == a.id } }
+            + all.filter { $0.isOverride && !ids.contains($0.replaces ?? "") }
     }
 
     private static var newAlarm: AlarmSpec {
@@ -162,7 +173,7 @@ private struct AlarmsContent: View {
                     Text(String(format: "%02d:%02d", a.hour, a.minute))
                         .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
                         .foregroundStyle(a.enabled ? StrandPalette.textPrimary : StrandPalette.textTertiary)
-                    Text("\(Self.daysText(a.weekdays)) · \(Self.modeText(a.mode))")
+                    Text("\(rowDays(a)) · \(Self.modeText(a.mode))")
                         .font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(StrandPalette.textSecondary)
                 }
                 if isNext {
@@ -188,6 +199,21 @@ private struct AlarmsContent: View {
         }
         .buttonStyle(.plain)
         .help("Edit alarm")
+    }
+
+    private func rowDays(_ a: AlarmSpec) -> String {
+        if a.isOverride {
+            let parent = alarms.alarms.first { $0.id == a.replaces }
+            return "Just \(Self.dayText(a.onlyOn))" + (parent.map { " · instead of " + String(format: "%02d:%02d", $0.hour, $0.minute) } ?? "")
+        }
+        if let o = alarms.override(of: a.id), o.enabled { return "\(Self.daysText(a.weekdays)) · \(Self.dayText(o.onlyOn)) changed" }
+        return Self.daysText(a.weekdays)
+    }
+
+    /// "Tue 16 Dec" for an override's day.
+    static func dayText(_ day: DateComponents?) -> String {
+        guard let day, let d = Calendar.current.date(from: day) else { return "once" }
+        return d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
     }
 
     private var emptyCard: some View {
@@ -229,10 +255,19 @@ private struct AlarmsContent: View {
 }
 
 struct AlarmEditor: View {
+    /// What "just the next alarm" would save for an edit; `override` is nil when that time has already passed.
+    struct NextOnly { let override: AlarmSpec? }
+
     @State var alarm: AlarmSpec
     var isNew = false
     let save: (AlarmSpec) -> Void
+    /// Nil when the edit can only apply to the whole schedule (new, one-off, switched off, or days changed).
+    var nextOnly: (AlarmSpec) -> NextOnly? = { _ in nil }
+    var saveNextOnly: (AlarmSpec) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
+    @State private var original: AlarmSpec?
+    @State private var choosing: AlarmSpec?
+    @State private var choice: NextOnly?
     @State private var time = Date()
     @State private var kind = 1
     @State private var window = AlarmSpec.defaultWindowMin
@@ -240,9 +275,10 @@ struct AlarmEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(isNew ? "New alarm" : "Edit alarm").font(.system(size: 17, weight: .semibold, design: .rounded))
+            Text(isNew ? "New alarm" : alarm.isOverride ? "Edit \(AlarmsContent.dayText(alarm.onlyOn)) only" : "Edit alarm")
+                .font(.system(size: 17, weight: .semibold, design: .rounded))
             DatePicker("Latest wake time", selection: $time, displayedComponents: .hourAndMinute)
-            HStack(spacing: 4) {
+            if !alarm.isOverride { HStack(spacing: 4) {
                 ForEach(1...7, id: \.self) { d in
                     let on = alarm.weekdays.contains(d)
                     Button(Calendar.current.veryShortWeekdaySymbols[d - 1]) {
@@ -251,7 +287,7 @@ struct AlarmEditor: View {
                     .buttonStyle(.plain).frame(width: 28, height: 28)
                     .background(on ? StrandPalette.lavenderInk.opacity(0.2) : Color.clear, in: Circle())
                 }
-            }
+            } }
             Picker("Mode", selection: $kind) {
                 Text("Exact").tag(0); Text("Smart wake").tag(1); Text("Sleep goal").tag(2)
             }
@@ -265,7 +301,8 @@ struct AlarmEditor: View {
                 Text("A product option, not a recovery guarantee. The alarm still rings at the latest time.")
                     .font(.system(size: 11)).foregroundStyle(StrandPalette.textTertiary)
             }
-            Text(alarm.weekdays.isEmpty ? "No days picked: rings once, then switches itself off." : "Repeats on the days picked.")
+            Text(alarm.isOverride ? "Rings once on \(AlarmsContent.dayText(alarm.onlyOn)) instead of the usual alarm. Your schedule stays as it is."
+                 : alarm.weekdays.isEmpty ? "No days picked: rings once, then switches itself off." : "Repeats on the days picked.")
                 .font(.system(size: 11)).foregroundStyle(StrandPalette.textTertiary)
             Text(kind == 0 ? "Rings at the time you set."
                  : "Rings earlier inside the window only after your heart rate has stayed above your sleeping level for about a minute; otherwise at the latest time. A heart-rate rise is not a measured sleep stage. After an early wake the latest-time alarm stays set until you dismiss it.")
@@ -274,16 +311,29 @@ struct AlarmEditor: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    let c = Calendar.current.dateComponents([.hour, .minute], from: time)
-                    alarm.hour = c.hour ?? 7; alarm.minute = c.minute ?? 0
-                    alarm.mode = kind == 0 ? .exact : kind == 1 ? .smart(windowMin: window) : .sleepGoal(goalPercent: goal, windowMin: window)
-                    save(alarm); dismiss()
+                    let edited = editedAlarm
+                    // A real change to an existing repeating alarm: ask whether it's for every alarm or just the next.
+                    if edited != original, let n = nextOnly(edited) { choice = n; choosing = edited }
+                    else { save(edited); dismiss() }
                 }
                 .buttonStyle(.strandPrimary).keyboardShortcut(.defaultAction)
             }
         }
         .padding(20).frame(width: 380)
+        .confirmationDialog("Change which alarms?", isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
+                            presenting: choosing) { edited in
+            Button("Every alarm (\(AlarmsContent.daysText(edited.weekdays)))") { save(edited); dismiss() }
+            if let o = choice?.override {
+                Button("Just the next alarm (\(AlarmsContent.dayText(o.onlyOn)))") { saveNextOnly(edited); dismiss() }
+            }
+            Button("Keep editing", role: .cancel) {}
+        } message: { edited in
+            Text(choice?.override == nil
+                 ? "\(String(format: "%02d:%02d", edited.hour, edited.minute)) has already passed on the day of your next alarm, so this can only change the whole schedule."
+                 : "Just the next alarm rings once at \(String(format: "%02d:%02d", edited.hour, edited.minute)); after that your schedule carries on as before.")
+        }
         .onAppear {
+            original = alarm
             time = Calendar.current.date(from: DateComponents(hour: alarm.hour, minute: alarm.minute)) ?? Date()
             switch alarm.mode {
             case .exact: kind = 0
@@ -291,5 +341,14 @@ struct AlarmEditor: View {
             case .sleepGoal(let g, let w): kind = 2; window = w; goal = g
             }
         }
+    }
+
+    /// The alarm with the picker values applied.
+    private var editedAlarm: AlarmSpec {
+        var a = alarm
+        let c = Calendar.current.dateComponents([.hour, .minute], from: time)
+        a.hour = c.hour ?? 7; a.minute = c.minute ?? 0
+        a.mode = kind == 0 ? .exact : kind == 1 ? .smart(windowMin: window) : .sleepGoal(goalPercent: goal, windowMin: window)
+        return a
     }
 }

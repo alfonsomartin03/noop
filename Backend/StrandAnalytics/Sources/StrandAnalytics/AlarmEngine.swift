@@ -26,11 +26,17 @@ public struct AlarmSpec: Codable, Sendable, Equatable, Identifiable {
     public var weekdays: Set<Int>
     public var mode: Mode
     public var enabled: Bool
+    /// A one-day override: the id of the repeating alarm whose occurrence on `onlyOn` this alarm replaces ("just the
+    /// next alarm"). Removed once it rings, is missed or its day passes; the repeating alarm's schedule is untouched.
+    public var replaces: String?
+    /// The calendar day (year, month, day) an override rings on. Weekdays are ignored when set.
+    public var onlyOn: DateComponents?
     public init(id: String = UUID().uuidString, hour: Int, minute: Int, weekdays: Set<Int> = [], mode: Mode = .exact,
-                enabled: Bool = true) {
+                enabled: Bool = true, replaces: String? = nil, onlyOn: DateComponents? = nil) {
         self.id = id; self.hour = hour; self.minute = minute; self.weekdays = weekdays; self.mode = mode
-        self.enabled = enabled
+        self.enabled = enabled; self.replaces = replaces; self.onlyOn = onlyOn
     }
+    public var isOverride: Bool { replaces != nil }
     public static let windowRange = 15...60
     public static let defaultWindowMin = 30
 }
@@ -66,6 +72,13 @@ public enum AlarmPlanner {
     /// rings at the first valid minute after it; a repeated fall-back hour rings once (the first time).
     public static func next(_ a: AlarmSpec, after: Date, calendar: Calendar = .current) -> AlarmOccurrence? {
         guard a.enabled else { return nil }
+        if let day = a.onlyOn {
+            // One fixed day: ring at its wall time (a DST-skipped time resolves to the next valid minute), or never.
+            let c = DateComponents(year: day.year, month: day.month, day: day.day, hour: a.hour, minute: a.minute, second: 0)
+            guard let deadline = calendar.date(from: c), deadline > after else { return nil }
+            return AlarmOccurrence(alarmId: a.id, deadline: deadline,
+                                   windowStart: deadline.addingTimeInterval(-Double(a.mode.windowMin) * 60))
+        }
         var best: Date?
         let days = a.weekdays.isEmpty ? [nil] : a.weekdays.sorted().map { Optional($0) }
         for wd in days {
@@ -80,6 +93,11 @@ public enum AlarmPlanner {
         guard let deadline = best else { return nil }
         return AlarmOccurrence(alarmId: a.id, deadline: deadline,
                                windowStart: deadline.addingTimeInterval(-Double(a.mode.windowMin) * 60))
+    }
+
+    /// The calendar day (year, month, day) of a date, as `AlarmSpec.onlyOn` stores it.
+    public static func day(of d: Date, calendar: Calendar = .current) -> DateComponents {
+        calendar.dateComponents([.year, .month, .day], from: d)
     }
 
     /// The earliest occurrence across alarms (several alarms may be set).
