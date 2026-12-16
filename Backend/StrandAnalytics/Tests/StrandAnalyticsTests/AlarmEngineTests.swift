@@ -53,6 +53,24 @@ final class AlarmEngineTests: XCTestCase {
         XCTAssertLessThan(o.deadline.timeIntervalSince(after), 4 * 3600)
     }
 
+    func testOverrideRingsOnlyOnItsDay() {
+        let a = AlarmSpec(hour: 6, minute: 15, weekdays: [2, 3, 4, 5, 6], mode: .smart(windowMin: 20),
+                          replaces: "parent", onlyOn: DateComponents(year: 2026, month: 11, day: 3))
+        XCTAssertTrue(a.isOverride)
+        let o = AlarmPlanner.next(a, after: d(11, 2, 22), calendar: cal)
+        XCTAssertEqual(o?.deadline, d(11, 3, 6, 15))
+        XCTAssertEqual(o?.windowStart, d(11, 3, 5, 55))
+        XCTAssertNil(AlarmPlanner.next(a, after: d(11, 3, 6, 15), calendar: cal), "never repeats, even on its weekdays")
+        XCTAssertEqual(AlarmPlanner.day(of: d(11, 3, 7), calendar: cal), DateComponents(year: 2026, month: 11, day: 3))
+    }
+
+    func testSpecsStoredBeforeOverridesStillDecode() throws {
+        let old = #"[{"id":"a","hour":7,"minute":0,"weekdays":[2],"mode":{"exact":{}},"enabled":true}]"#
+        let specs = try JSONDecoder().decode([AlarmSpec].self, from: Data(old.utf8))
+        XCTAssertNil(specs.first?.replaces)
+        XCTAssertNil(specs.first?.onlyOn)
+    }
+
     func testDisabledAndMultipleAlarms() {
         let off = AlarmSpec(hour: 5, minute: 0, enabled: false)
         let late = AlarmSpec(hour: 8, minute: 0), early = AlarmSpec(hour: 6, minute: 45)

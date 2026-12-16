@@ -287,11 +287,78 @@ final class AlarmController: ObservableObject {
     }
 
     func delete(_ id: String) {
-        alarms.removeAll { $0.id == id }
-        states[id] = nil
+        // A repeating alarm takes its one-day overrides with it.
+        let gone = Set([id] + alarms.filter { $0.replaces == id }.map(\.id))
+        alarms.removeAll { gone.contains($0.id) }
+        for g in gone { states[g] = nil; cancelInFlight(for: g, reason: "deleted") }
         persist()
-        cancelInFlight(for: id, reason: "deleted")
         reschedule()
+    }
+
+    // MARK: just the next alarm
+
+    /// The one-day override already replacing an occurrence of the repeating alarm `alarmId`, if any.
+    func override(of alarmId: String) -> AlarmSpec? { alarms.first { $0.replaces == alarmId } }
+
+    /// Whether saving an edit of `edited` can offer "just the next alarm": an existing, switched-on repeating alarm
+    /// whose days are unchanged (a day change is a schedule change).
+    func offersNextOnly(_ edited: AlarmSpec) -> Bool {
+        guard let stored = alarms.first(where: { $0.id == edited.id }), !stored.isOverride, stored.enabled,
+              !stored.weekdays.isEmpty, stored.weekdays == edited.weekdays else { return false }
+        return true
+    }
+
+    /// The day "just the next alarm" changes: the day an existing override already covers, otherwise the day of the
+    /// repeating alarm's next unfinished occurrence.
+    private func nextOnlyDay(for alarmId: String) -> DateComponents? {
+        if let o = override(of: alarmId), let day = o.onlyOn { return day }
+        guard let a = alarms.first(where: { $0.id == alarmId }) else { return nil }
+        var o = AlarmPlanner.next(a, after: now())
+        while let x = o, completed.contains(Self.key(x)) { o = AlarmPlanner.next(a, after: x.deadline) }
+        return o.map { AlarmPlanner.day(of: $0.deadline) }
+    }
+
+    /// The one-off that "just the next alarm" would save for `edited`, or nil when it can't ring (not offered, or
+    /// the new time has already passed on that day).
+    func nextOnlyOverride(for edited: AlarmSpec) -> AlarmSpec? {
+        guard offersNextOnly(edited), let day = nextOnlyDay(for: edited.id) else { return nil }
+        let o = AlarmSpec(id: override(of: edited.id)?.id ?? UUID().uuidString, hour: edited.hour, minute: edited.minute,
+                          weekdays: [], mode: edited.mode, enabled: true, replaces: edited.id, onlyOn: day)
+        return AlarmPlanner.next(o, after: now()) == nil ? nil : o
+    }
+
+    /// Change only the next occurrence of a repeating alarm: that day rings at the edited time and mode instead, and
+    /// the schedule stays as it is. Saving again replaces the same day's override. False when it can't ring.
+    @discardableResult
+    func saveNextOnly(_ edited: AlarmSpec) -> Bool {
+        guard let o = nextOnlyOverride(for: edited), let day = o.onlyOn else { return false }
+        // The replaced occurrence may already be in its window or have rung early: let go of it.
+        if let parent = alarms.first(where: { $0.id == edited.id }), let r = occurrence(of: parent, on: day) {
+            earlyAttempted.remove(Self.key(r))
+        }
+        cancelInFlight(for: edited.id, reason: "replacedForNextAlarm")
+        save(o)
+        return true
+    }
+
+    /// The repeating alarm's occurrence on a calendar day, if it has one.
+    private func occurrence(of a: AlarmSpec, on day: DateComponents) -> AlarmOccurrence? {
+        guard let start = Calendar.current.date(from: day),
+              let o = AlarmPlanner.next(a, after: start.addingTimeInterval(-1)),
+              AlarmPlanner.day(of: o.deadline) == day else { return nil }
+        return o
+    }
+
+    /// The override is finished (rang, missed or its day passed): mark the occurrence it replaced finished too, so the
+    /// repeating alarm can't ring later that day, and remove it. A switched-off override replaced nothing.
+    private func retireOverride(_ id: String) {
+        guard let i = alarms.firstIndex(where: { $0.id == id }), let parentId = alarms[i].replaces else { return }
+        if alarms[i].enabled, let day = alarms[i].onlyOn, let parent = alarms.first(where: { $0.id == parentId }),
+           let r = occurrence(of: parent, on: day) {
+            completed.insert(Self.key(r))
+        }
+        alarms.remove(at: i)
+        states[id] = nil
     }
 
     /// The wearer is up: finish the current occurrence's pending fallback or deadline follow-up (an in-app dismissal).
@@ -432,6 +499,13 @@ final class AlarmController: ObservableObject {
     }
 
     private func reschedule() {
+        // Overrides whose day passed unseen (NOOP not running) never become `next`: retire them here.
+        let floor = now().addingTimeInterval(-Self.maxLateRing)
+        let stale = alarms.filter { o in
+            var on = o; on.enabled = true   // a switched-off override still expires with its day
+            return o.isOverride && AlarmPlanner.next(on, after: floor) == nil && next?.alarmId != o.id
+        }
+        if !stale.isEmpty { stale.forEach { retireOverride($0.id) }; persist() }
         let n = upcoming(after: now())
         if n != next { decider = nil; buffer.reset(); endWindow() }
         next = n
@@ -442,10 +516,16 @@ final class AlarmController: ObservableObject {
     /// The earliest occurrence that is not finished. After an early wake the same deadline is still ahead and still
     /// scheduled (its fallback), but a finished occurrence is skipped so the strap is never re-armed for it.
     private func upcoming(after t: Date) -> AlarmOccurrence? {
-        alarms.compactMap { a -> AlarmOccurrence? in
+        // Days a one-day override replaces, per repeating alarm: the repeating alarm doesn't ring on them.
+        var replaced: [String: [DateComponents]] = [:]
+        for o in alarms where o.enabled { if let p = o.replaces, let d = o.onlyOn { replaced[p, default: []].append(d) } }
+        return alarms.compactMap { a -> AlarmOccurrence? in
+            let skipDays = replaced[a.id] ?? []
             // Start from just before the window so an occurrence whose window is open (or whose fallback is pending) is kept.
             var o = AlarmPlanner.next(a, after: t)
-            while let x = o, completed.contains(Self.key(x)) { o = AlarmPlanner.next(a, after: x.deadline) }
+            while let x = o, completed.contains(Self.key(x)) || (!skipDays.isEmpty && skipDays.contains(AlarmPlanner.day(of: x.deadline))) {
+                o = AlarmPlanner.next(a, after: x.deadline)
+            }
             return o
         }.min { $0.deadline < $1.deadline }
     }
@@ -962,7 +1042,9 @@ final class AlarmController: ObservableObject {
         earlyAttempted.remove(key)
         fallbackPending = false
         endWindow()
-        if let i = alarms.firstIndex(where: { $0.id == o.alarmId }), alarms[i].weekdays.isEmpty {
+        if alarms.first(where: { $0.id == o.alarmId })?.isOverride == true {
+            retireOverride(o.alarmId)
+        } else if let i = alarms.firstIndex(where: { $0.id == o.alarmId }), alarms[i].weekdays.isEmpty {
             alarms[i].enabled = false
             states[o.alarmId] = .canceled
         } else if states[o.alarmId] != .canceled {
