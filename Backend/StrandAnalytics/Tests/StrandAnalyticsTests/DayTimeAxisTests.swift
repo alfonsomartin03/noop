@@ -112,6 +112,17 @@ final class DayTimeAxisTests: XCTestCase {
         }
     }
 
+    func testTicksFollowTheClockThroughAZoneChange() {
+        // Madrid → New York at 14:00 UTC on 20 Oct 2026: 16:00 becomes 10:00, so noon comes twice in a 30 h day.
+        let base = midnight(2026, 10, 20, zone: TimeZone(identifier: "UTC")!)
+        let zones = ZoneTimeline(entries: [ZoneEntry(since: 0, id: "Europe/Madrid"), ZoneEntry(since: base + 14 * 3600, id: "America/New_York")])
+        let r = zones.dayRange("2026-10-20")!
+        XCTAssertEqual(r.to - r.from, 30 * 3600)
+        let ticks = DayTimeAxis(start: r.from, end: r.to, now: r.to).ticks(zones: zones)
+        XCTAssertEqual(ticks.dropLast().map { zones.hourMinute($0).hour }, [0, 6, 12, 12, 18])
+        XCTAssertEqual(ticks.last, r.to)
+    }
+
     func testEmptyAndFutureDays() {
         let empty = DayTimeAxis(start: 0, end: 86_400, now: 40_000)
         XCTAssertTrue(empty.hrRuns([]).isEmpty)

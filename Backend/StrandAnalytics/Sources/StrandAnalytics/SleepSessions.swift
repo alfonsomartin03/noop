@@ -39,15 +39,15 @@ public struct SleepHabit: Codable, Sendable, Equatable {
     /// Population default until the wearer has history: midpoint 03:30, 7.5 h.
     public static let fallback = SleepHabit(midpointMinute: 210, typicalMinutes: 450, nights: 0)
 
-    /// Circular mean of past primary-sleep midpoints (local clock) and their median length. Needs ≥ 3 nights.
-    public static func learn(primaries: [(start: Int, end: Int)], calendar: Calendar = .current) -> SleepHabit {
+    /// Circular mean of past primary-sleep midpoints and their median length. Needs ≥ 3 nights. `minuteOfDay` reads each
+    /// night on the clock it was slept on, so a trip moves no past night.
+    public static func learn(primaries: [(start: Int, end: Int)],
+                             minuteOfDay: (Int) -> Int = ZoneTimeline.shared.minuteOfDay) -> SleepHabit {
         let recent = primaries.sorted { $0.start < $1.start }.suffix(21)
         guard recent.count >= 3 else { return .fallback }
         var sx = 0.0, sy = 0.0
         for p in recent {
-            let mid = Date(timeIntervalSince1970: TimeInterval((p.start + p.end) / 2))
-            let c = calendar.dateComponents([.hour, .minute], from: mid)
-            let a = Double((c.hour ?? 0) * 60 + (c.minute ?? 0)) / 1440 * 2 * .pi
+            let a = Double(minuteOfDay((p.start + p.end) / 2)) / 1440 * 2 * .pi
             sx += cos(a); sy += sin(a)
         }
         var m = atan2(sy, sx) / (2 * .pi) * 1440
@@ -138,7 +138,7 @@ public struct SleepSessionPolicy: Sendable, Equatable {
 
 public enum SleepSessionClassifier {
     /// Part of the scoring algorithm key: bump when grouping or labelling rules change, so stored days re-score.
-    public static let version = "sessions-v2"   // v2: low-evidence episodes stay uncertain and never join a group
+    public static let version = "sessions-v2"   // Unchanged by per-night clocks: labels differ only around travel. v2: low-evidence episodes stay uncertain and never join a group
 
     // MARK: C — grouping
 
@@ -146,7 +146,7 @@ public enum SleepSessionClassifier {
     /// sleep window and the gap is not too long. Missing data inside a gap never joins by itself (the stager already
     /// refuses to bridge unobserved time inside an episode; here only the timing is judged).
     public static func group(_ episodes: [SleepSession], habit: SleepHabit, policy: SleepSessionPolicy = .init(),
-                             calendar: Calendar = .current) -> [[SleepSession]] {
+                             minuteOfDay: (Int) -> Int = ZoneTimeline.shared.minuteOfDay) -> [[SleepSession]] {
         let sorted = episodes.sorted { $0.start < $1.start }
         var out: [[SleepSession]] = []
         for e in sorted {
@@ -157,26 +157,21 @@ public enum SleepSessionClassifier {
             if e.lowEvidence || prev.lowEvidence { join = false }
             else if gapMin <= policy.alwaysJoinGapMin { join = true }
             else if gapMin <= policy.habitualJoinGapMin {
-                join = inHabitWindow(prev.end, habit, policy, calendar) && inHabitWindow(e.start, habit, policy, calendar)
+                join = inHabitWindow(prev.end, habit, policy, minuteOfDay) && inHabitWindow(e.start, habit, policy, minuteOfDay)
             } else { join = false }
             if join { last.append(e); out[out.count - 1] = last } else { out.append([e]) }
         }
         return out
     }
 
-    static func localMinute(_ ts: Int, _ calendar: Calendar) -> Int {
-        let c = calendar.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: TimeInterval(ts)))
-        return (c.hour ?? 0) * 60 + (c.minute ?? 0)
-    }
-
-    static func inHabitWindow(_ ts: Int, _ h: SleepHabit, _ p: SleepSessionPolicy, _ calendar: Calendar) -> Bool {
-        h.circularDistance(localMinute(ts, calendar)) <= h.typicalMinutes / 2 + p.habitualWindowSlackMin
+    static func inHabitWindow(_ ts: Int, _ h: SleepHabit, _ p: SleepSessionPolicy, _ minuteOfDay: (Int) -> Int) -> Bool {
+        h.circularDistance(minuteOfDay(ts)) <= h.typicalMinutes / 2 + p.habitualWindowSlackMin
     }
 
     /// 1 at the habitual midpoint, falling to 0.5 twelve hours away: a long day sleep still wins for a shift worker,
     /// a short night sleep does not automatically become the primary.
-    static func circadianWeight(_ midTs: Int, _ h: SleepHabit, _ calendar: Calendar) -> Double {
-        let d = Double(h.circularDistance(localMinute(midTs, calendar)))
+    static func circadianWeight(_ midTs: Int, _ h: SleepHabit, _ minuteOfDay: (Int) -> Int) -> Double {
+        let d = Double(h.circularDistance(minuteOfDay(midTs)))
         return 0.75 + 0.25 * cos(d / 720 * .pi)
     }
 
@@ -187,14 +182,11 @@ public enum SleepSessionClassifier {
     /// `wakeDay` names the cycle a session belongs to (by its end); one primary is chosen per cycle, so a window
     /// holding two nights keeps both as primaries.
     public static func classify(_ episodes: [SleepSession], habit: SleepHabit, corrections: [SleepCorrection] = [],
-                                policy: SleepSessionPolicy = .init(), calendar: Calendar = .current,
-                                wakeDay: ((Int) -> String)? = nil) -> [ClassifiedSleepSession] {
-        let dayOf: (Int) -> String = wakeDay ?? { ts in
-            let c = calendar.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: TimeInterval(ts)))
-            return "\(c.year!)-\(c.month!)-\(c.day!)"
-        }
+                                policy: SleepSessionPolicy = .init(),
+                                minuteOfDay: (Int) -> Int = ZoneTimeline.shared.minuteOfDay,
+                                wakeDay: (Int) -> String = ZoneTimeline.shared.dayString) -> [ClassifiedSleepSession] {
         let applied = applyStructural(corrections, to: episodes)
-        var groups = group(applied, habit: habit, policy: policy, calendar: calendar)
+        var groups = group(applied, habit: habit, policy: policy, minuteOfDay: minuteOfDay)
         groups = applyMergeSplit(corrections, groups)
         var sessions = groups.map { eps -> ClassifiedSleepSession in
             ClassifiedSleepSession(id: "sleep-\(eps.first!.start / 60)", episodes: eps, kind: .uncertain,
@@ -202,18 +194,18 @@ public enum SleepSessionClassifier {
         }
         // Primary candidates: enough sleep, scored by sleep × circadian alignment.
         func score(_ s: ClassifiedSleepSession) -> Double {
-            Double(s.asleepSeconds) / 3600 * circadianWeight((s.start + s.end) / 2, habit, calendar)
+            Double(s.asleepSeconds) / 3600 * circadianWeight((s.start + s.end) / 2, habit, minuteOfDay)
         }
         func unconfirmed(_ s: ClassifiedSleepSession) -> Bool { s.episodes.allSatisfy(\.lowEvidence) }
         func qualifiesPrimary(_ s: ClassifiedSleepSession) -> Bool {
             if unconfirmed(s) { return false }
             let asleepMin = s.asleepSeconds / 60
             if asleepMin >= policy.minPrimaryAsleepMin { return true }
-            let aligned = inHabitWindow((s.start + s.end) / 2, habit, policy, calendar)
+            let aligned = inHabitWindow((s.start + s.end) / 2, habit, policy, minuteOfDay)
             return aligned && Double(asleepMin) >= policy.minAlignedPrimaryFraction * Double(habit.typicalMinutes)
         }
         var primaries = Set<Int>()
-        for idxs in Dictionary(grouping: sessions.indices, by: { dayOf(sessions[$0].end) }).values {
+        for idxs in Dictionary(grouping: sessions.indices, by: { wakeDay(sessions[$0].end) }).values {
             if let best = idxs.filter({ qualifiesPrimary(sessions[$0]) }).max(by: { score(sessions[$0]) < score(sessions[$1]) }) {
                 primaries.insert(best)
             }
@@ -224,7 +216,7 @@ public enum SleepSessionClassifier {
             let longestEpisodeMin = s.episodes.map { ($0.end - $0.start) / 60 }.max() ?? 0
             if primaries.contains(i) {
                 sessions[i].kind = s.episodes.count > 1 ? .interruptedPrimary : .primary
-                let aligned = inHabitWindow((s.start + s.end) / 2, habit, policy, calendar)
+                let aligned = inHabitWindow((s.start + s.end) / 2, habit, policy, minuteOfDay)
                 sessions[i].confidence = aligned ? 0.9 : 0.7
                 sessions[i].reason = s.episodes.count > 1
                     ? "Main sleep, \(s.episodes.count) parts with \(s.gaps.count) awake gap(s) kept"
@@ -247,7 +239,7 @@ public enum SleepSessionClassifier {
                 sessions[i].reason += " (still being recorded)"
             }
         }
-        return applyLabels(corrections, sessions, dayOf: dayOf)
+        return applyLabels(corrections, sessions, dayOf: wakeDay)
     }
 
     public static let lowEvidenceReason = "Still, but too little heart-rate data to tell sleep from an off-wrist strap: confirm or reject it"

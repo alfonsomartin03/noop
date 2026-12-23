@@ -967,6 +967,13 @@ final class AlarmController: ObservableObject {
         complete(o, key: key)
     }
 
+    /// This Mac's time zone changed: alarms ring at their wall-clock time, so the next deadline (and the one stored on the
+    /// strap) moves. A deadline that is due right now is handled first, under the zone it was set for.
+    func timeZoneChanged() {
+        if let o = next, now() >= o.deadline { tick(now: now()) }
+        reschedule()
+    }
+
     /// Mac sleep/wake, recorded against the next alarm when it is within 12 h (diagnostics only).
     func hostPowerChanged(asleep: Bool) {
         guard let o = next, abs(o.deadline.timeIntervalSince(now())) < 12 * 3600 else { return }

@@ -196,37 +196,53 @@ struct DayStepper: View {
     }
 }
 
-/// Local calendar-day keys (yyyy-MM-dd, the `Repository.dayString` keying) and their labels. Arithmetic at noon so a DST
-/// day never skips or repeats.
+/// Local calendar-day keys (yyyy-MM-dd, the `Repository.dayString` keying) and their labels. A key is a date, not an
+/// instant, so it is read and written in UTC: neither DST nor a time-zone change can skip, repeat or relabel one.
 enum DayKey {
-    private static let cal = Calendar(identifier: .gregorian)
+    static let utc: Calendar = {
+        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(secondsFromGMT: 0)!; c.firstWeekday = 2; return c
+    }()
     private static let parser: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = utc.timeZone; f.dateFormat = "yyyy-MM-dd"; return f
     }()
 
-    static func noon(_ day: String) -> Date? { parser.date(from: day).flatMap { cal.date(bySettingHour: 12, minute: 0, second: 0, of: $0) } }
+    /// Midnight UTC of the date; only for `utc` calendar arithmetic and labels.
+    static func date(_ day: String) -> Date? { parser.date(from: day) }
+    static func string(_ date: Date) -> String { parser.string(from: date) }
 
     static func shift(_ day: String, by n: Int) -> String? {
-        noon(day).flatMap { cal.date(byAdding: .day, value: n, to: $0) }.map { parser.string(from: $0) }
+        date(day).flatMap { utc.date(byAdding: .day, value: n, to: $0) }.map(string)
+    }
+
+    /// The seven days (Monday first) of the week containing `day`.
+    static func week(containing day: String) -> [String] {
+        guard let d = date(day), let start = utc.dateInterval(of: .weekOfYear, for: d)?.start else { return [] }
+        return (0..<7).compactMap { utc.date(byAdding: .day, value: $0, to: start) }.map(string)
     }
 
     /// "Tuesday, 1 December"
     static func long(_ day: String) -> String {
-        guard let d = noon(day) else { return day }
-        return d.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        guard let d = date(day) else { return day }
+        return d.formatted(style(.dateTime.weekday(.wide).day().month(.wide), utc.timeZone))
     }
 
     /// A night belongs to the day it ends on: "Mon 30 Nov → Tue 1 Dec".
     static func nightName(_ day: String) -> String {
-        guard let end = noon(day), let start = cal.date(byAdding: .day, value: -1, to: end) else { return day }
-        return "\(short(start)) → \(short(end))"
+        guard let end = date(day), let start = utc.date(byAdding: .day, value: -1, to: end) else { return day }
+        return "\(short(start, utc.timeZone)) → \(short(end, utc.timeZone))"
     }
 
-    /// The upcoming night from the clock: "Thu 3 Dec → Fri 4 Dec".
+    /// The upcoming night from the wearer's clock: "Thu 3 Dec → Fri 4 Dec".
     static func tonightTitle(now: Date) -> String {
-        guard let next = cal.date(byAdding: .day, value: 1, to: now) else { return short(now) }
-        return "\(short(now)) → \(short(next))"
+        var cal = utc
+        cal.timeZone = ZoneTimeline.shared.zone(at: Int(now.timeIntervalSince1970))
+        guard let next = cal.date(byAdding: .day, value: 1, to: now) else { return short(now, cal.timeZone) }
+        return "\(short(now, cal.timeZone)) → \(short(next, cal.timeZone))"
     }
 
-    private static func short(_ d: Date) -> String { d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)) }
+    private static func short(_ d: Date, _ zone: TimeZone) -> String {
+        d.formatted(style(.dateTime.weekday(.abbreviated).day().month(.abbreviated), zone))
+    }
+
+    private static func style(_ s: Date.FormatStyle, _ zone: TimeZone) -> Date.FormatStyle { var s = s; s.timeZone = zone; return s }
 }

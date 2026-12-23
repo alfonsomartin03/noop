@@ -212,11 +212,10 @@ struct DayAxisLabels: View {
     }
 
     var body: some View {
-        let zone = ZoneTimeline.shared.zone(forSpan: axis.start, axis.end)
-        let ticks = axis.ticks(zone: zone)
+        let ticks = axis.ticks(zones: .shared)
         GeometryReader { g in
             ForEach(ticks, id: \.self) { t in
-                let text = Self.label(t == axis.end ? axis.start : t, zone: zone)
+                let text = Self.label(t, zone: ZoneTimeline.shared.zone(at: t == axis.end ? t - 1 : t))
                 let x = CGFloat(axis.fraction(t)) * g.size.width
                 Text(text)
                     .font(.system(size: 10).monospacedDigit()).foregroundStyle(StrandPalette.textTertiary)
@@ -287,7 +286,7 @@ struct HeartRateDayTimeline: View {
 
     private var plot: some View {
         let d = domain
-        let ticks = axis.ticks(zone: ZoneTimeline.shared.zone(forSpan: axis.start, axis.end))
+        let ticks = axis.ticks(zones: .shared)
         return Canvas { ctx, size in
             let w = size.width, h = size.height
             func x(_ ts: Int) -> CGFloat { CGFloat(axis.fraction(ts)) * w }

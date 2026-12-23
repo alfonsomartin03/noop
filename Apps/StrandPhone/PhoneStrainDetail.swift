@@ -64,7 +64,7 @@ extension PhoneDetailView {
                                     .font(.system(size: 15, weight: .bold).monospacedDigit())
                                     .foregroundStyle(w.strain.map { StrandPalette.scoreInk(StrandPalette.strainColor($0)) } ?? StrandPalette.textTertiary)
                             }
-                            Text([time(Double(w.startTs)), hm(w.durationMin),
+                            Text([time(Double(w.startTs), utcOffsetMin: w.utcOffsetMin.map(Double.init)), hm(w.durationMin),
                                   w.avgHr.map { "avg \($0) bpm" }, w.maxHr.map { "max \($0) bpm" },
                                   w.kcal.map { "\(Int($0)) kcal" }].compactMap { $0 }.joined(separator: " · "))
                                 .font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)

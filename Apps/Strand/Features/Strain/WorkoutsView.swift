@@ -1,5 +1,6 @@
 import SwiftUI
 import StrandDesign
+import StrandAnalytics
 import WhoopStore
 import Foundation
 
@@ -438,10 +439,12 @@ struct WorkoutsView: View {
     }()
 
     private func dateLabel(_ ts: Int) -> String {
-        Self.dateFmt.string(from: Date(timeIntervalSince1970: TimeInterval(ts)))
+        Self.dateFmt.timeZone = ZoneTimeline.shared.zone(at: ts)   // where the wearer was then
+        return Self.dateFmt.string(from: Date(timeIntervalSince1970: TimeInterval(ts)))
     }
     private func timeLabel(_ ts: Int) -> String {
-        Self.timeFmt.string(from: Date(timeIntervalSince1970: TimeInterval(ts)))
+        Self.timeFmt.timeZone = ZoneTimeline.shared.zone(at: ts)
+        return Self.timeFmt.string(from: Date(timeIntervalSince1970: TimeInterval(ts)))
     }
 
     private func durationLabel(_ s: Double?) -> String {

@@ -11,7 +11,8 @@ import WhoopStore
 //   dependents  a day's baselines are built from earlier days. They are recomputed during the walk, and a day whose
 //               baselines did not actually change is reused, so a late night touches only real dependents.
 //   known sessions  imported workouts attribute load, so a change there touches that day.
-//   range       the day's boundaries, which a recorded time-zone change can move.
+//   range       the day's boundaries, which a recorded time-zone change can move. A stored date that no longer exists
+//               (skipped at the date line, or dated ahead of today after a zone was corrected) is removed.
 //   config      body profile and declared HRmax, for days still open only (see below).
 //
 // Causality: a finalized day keeps its calibration and config. A later measurement or profile edit can't silently rewrite
@@ -64,6 +65,8 @@ public enum IncrementalScorer {
     /// Hours a day's score reads before its start and after its end. Both must match what `run` reads.
     static let contextBeforeS = 16 * 3600
     static var contextAfterS: Int { AnalyticsEngine.followingWindowS }
+    /// Rows read per stream for one day: above 1 Hz over the longest possible travel day (50 h) plus its context.
+    static let rowLimit = 500_000
 
     static func generationCursor(_ computedId: String) -> String { "score.generation." + computedId }
     static func markCursor(_ computedId: String, _ stream: String) -> String { "score.mark.\(computedId).\(stream)" }
@@ -100,10 +103,13 @@ public enum IncrementalScorer {
     static func days(readingHour hour: Int) -> Set<String> {
         let start = hour * 3600, end = start + 3600
         var out: Set<String> = []
-        for offset in stride(from: -contextAfterS - 86_400, through: contextBeforeS + 86_400, by: 6 * 3600) {
-            let day = AnalyticsEngine.dayString(start + offset)
-            guard let r = ZoneTimeline.shared.dayRange(day) else { continue }
-            if start < r.to + contextAfterS, end > r.from - contextBeforeS { out.insert(day) }
+        // Day by day, since a travel day can be only minutes long.
+        var cursor = start - contextAfterS
+        while cursor < end + contextBeforeS {
+            let day = AnalyticsEngine.dayString(cursor)
+            guard let r = ZoneTimeline.shared.dayRange(day), r.to > cursor else { break }
+            out.insert(day)
+            cursor = r.to
         }
         return out
     }
@@ -152,6 +158,10 @@ public enum IncrementalScorer {
             if let r = ZoneTimeline.shared.dayRange(d) { ranges[d] = r }
         }
 
+        // Stored dates the wearer's calendar doesn't have (any more). Their readings belong to neighbouring days, whose
+        // ranges moved with them.
+        let gone = states.keys.filter { $0 > today || ZoneTimeline.shared.dayRange($0) == nil }.sorted()
+
         let generation = try await store.cursor(generationCursor(computedId)) ?? 0
         let algorithm = algorithmKey(scoringVersion: q.scoringVersion, generation: generation)
         let profileConfig = configKey(q.profile, maxHROverride: q.maxHROverride)
@@ -189,6 +199,7 @@ public enum IncrementalScorer {
         reasons = reasons.filter { $0.key >= horizon || touched.contains($0.key) }
 
         guard let earliest = reasons.keys.min() else {
+            if !gone.isEmpty { try await store.writeDerived(DerivedBatch(), deviceId: computedId, scope: .replaceDays(gone, ranges: [])) }
             if since != marks { for (s, v) in marks { try await store.setCursor(markCursor(computedId, s), v) } }
             return ScoringOutcome(recomputed: [], reasons: [:], remaining: 0)
         }
@@ -206,9 +217,11 @@ public enum IncrementalScorer {
         let remaining = truncated ? reasons.keys.filter { $0 > walk.last! }.count : 0
 
         let seed = try await store.dailyMetrics(deviceId: computedId, from: "0000-00-00", to: "9999-99-99")
+            .filter { !gone.contains($0.day) }
         let seedProv = try await store.provenance(deviceId: computedId, from: "0000-00-00", to: "9999-99-99")
         let seedSkin = Dictionary((try await store.metricSeries(deviceId: computedId, key: ProvenanceKey.skinTempNight,
-                                                                from: "0000-00-00", to: "9999-99-99")).map { ($0.day, $0.value) },
+                                                                from: "0000-00-00", to: "9999-99-99"))
+                                    .filter { !gone.contains($0.day) }.map { ($0.day, $0.value) },
                                   uniquingKeysWith: { _, b in b })
 
         // A finished day keeps the calibration it was scored with. Today stays open, since tonight's sleep is not in yet.
@@ -248,12 +261,12 @@ public enum IncrementalScorer {
                 // A night ending on this day can begin the previous evening: read from 16 h before the day starts
                 // (enough waking context for the HR reference) to the day's end.
                 let from = range.from - contextBeforeS, to = range.to
-                let hr = try await store.hrSamples(deviceId: q.rawId, from: from, to: to, limit: 200_000)
+                let hr = try await store.hrSamples(deviceId: q.rawId, from: from, to: to, limit: rowLimit)
                 guard hr.count >= 200 else { newStates.append(state(nil)); return nil }   // need real raw data
-                let rr = try await store.rrIntervals(deviceId: q.rawId, from: from, to: to, limit: 200_000)
-                let resp = try await store.respSamples(deviceId: q.rawId, from: from, to: to, limit: 200_000)
-                let grav = try await store.gravitySamples(deviceId: q.rawId, from: from, to: to, limit: 200_000)
-                let skin = try await store.skinTempSamples(deviceId: q.rawId, from: from, to: to, limit: 200_000)
+                let rr = try await store.rrIntervals(deviceId: q.rawId, from: from, to: to, limit: rowLimit)
+                let resp = try await store.respSamples(deviceId: q.rawId, from: from, to: to, limit: rowLimit)
+                let grav = try await store.gravitySamples(deviceId: q.rawId, from: from, to: to, limit: rowLimit)
+                let skin = try await store.skinTempSamples(deviceId: q.rawId, from: from, to: to, limit: rowLimit)
                 // Strap-reported off-wrist time; an off event up to two days earlier can still be open at `from`.
                 let wristEvents = try await store.events(deviceId: q.rawId, from: from - 2 * 86_400, to: to, limit: 50_000)
                 let offWrist = WristWear.offIntervals(wristEvents, until: day >= today ? min(to, q.now) : to)
@@ -262,10 +275,10 @@ public enum IncrementalScorer {
                 var following: AnalyticsEngine.FollowingData?
                 if day < today {
                     let tail = to + contextAfterS
-                    following = .init(hr: try await store.hrSamples(deviceId: q.rawId, from: to, to: tail, limit: 200_000),
-                                      rr: try await store.rrIntervals(deviceId: q.rawId, from: to, to: tail, limit: 200_000),
-                                      resp: try await store.respSamples(deviceId: q.rawId, from: to, to: tail, limit: 200_000),
-                                      gravity: try await store.gravitySamples(deviceId: q.rawId, from: to, to: tail, limit: 200_000))
+                    following = .init(hr: try await store.hrSamples(deviceId: q.rawId, from: to, to: tail, limit: rowLimit),
+                                      rr: try await store.rrIntervals(deviceId: q.rawId, from: to, to: tail, limit: rowLimit),
+                                      resp: try await store.respSamples(deviceId: q.rawId, from: to, to: tail, limit: rowLimit),
+                                      gravity: try await store.gravitySamples(deviceId: q.rawId, from: to, to: tail, limit: rowLimit))
                 }
                 let res = AnalyticsEngine.analyzeDay(day: day, hr: hr, rr: rr, resp: resp, gravity: grav, skinTemp: skin, offWrist: offWrist, profile: q.profile,
                                                      baselines: baselines, maxHROverride: q.maxHROverride, dayRange: range,
@@ -292,7 +305,7 @@ public enum IncrementalScorer {
 
         let done = output.processed
         try await store.writeDerived(batch, deviceId: computedId,
-                                     scope: .replaceDays(done, ranges: done.map { ranges[$0]!.from...(ranges[$0]!.to - 1) }))
+                                     scope: .replaceDays(done + gone, ranges: done.map { ranges[$0]!.from...(ranges[$0]!.to - 1) }))
         return ScoringOutcome(recomputed: done, reasons: reasons.filter { done.contains($0.key) }, remaining: remaining)
     }
 

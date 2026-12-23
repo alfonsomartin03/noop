@@ -40,6 +40,7 @@ final class AppModel: ObservableObject {
     /// HRV). Kept off AppModel so ~1 Hz beats don't redraw every view that observes the model.
     let heart: LiveHeartRate
     private var analysisDebounce: Task<Void, Never>?
+    private var zoneChangeWork: Task<Void, Never>?
     private var lastDataVersionBump = Date.distantPast
     private var hrCancellables = Set<AnyCancellable>()
 
@@ -129,6 +130,12 @@ final class AppModel: ObservableObject {
             .sink { [weak self] _ in self?.alarms.syncDeviceAlarm() }.store(in: &hrCancellables)
 
         sync.applyCompanionMode = { [weak self] on in self?.ble.setCompanionMode(on) }
+        // The wearer (or this Mac) changed time zone. Both are watched: when the iPhone reported the move first, the
+        // timeline doesn't change again as this Mac follows, but the Mac's alarms still have to.
+        Publishers.Merge(NotificationCenter.default.publisher(for: ZoneTimeline.didChange, object: ZoneTimeline.shared),
+                         NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.timeZoneChanged() }.store(in: &hrCancellables)
         // Display zones changed (#113): the phone's zone minutes are rebuilt for every scored day on the next refresh.
         profile.$zoneScheme.removeDuplicates().dropFirst()
             .sink { [weak self] _ in Task { await self?.refreshSummaryDetails() } }.store(in: &hrCancellables)
@@ -154,6 +161,38 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Alarms move at once; reminders, scores and the phone's summaries follow once the zone has settled. Only days whose
+    /// boundaries moved are re-scored (docs/sprints/TIME_ZONE_CHANGES.md).
+    private func timeZoneChanged() {
+        ZoneTimeline.shared.refreshFromSystem()
+        alarms.timeZoneChanged()
+        repo.dataVersion += 1
+        zoneChangeWork?.cancel()
+        zoneChangeWork = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard let self, !Task.isCancelled else { return }
+            let done = Set(await self.repo.checkIns(from: Repository.dayString(Date()), to: "9999-12-31").map { "\($0.localDate)|\($0.session)" })
+            await CheckInReminders.shared.reschedule(settings: self.checkIns, done: done)
+            await self.scoreWhenFree()
+            await self.repo.refresh()   // "today" can move even when no score did
+            self.repo.dataVersion += 1
+            await self.refreshSummaryDetails()
+        }
+    }
+
+    /// Score, waiting (bounded) for a run already in progress so that the latest input is included.
+    @discardableResult
+    private func scoreWhenFree() async -> Bool {
+        var ok = await intelligence.analyzeRecent()
+        var waited = 0
+        while !ok, intelligence.computing, waited < 120, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            waited += 1
+            if !intelligence.computing { ok = await intelligence.analyzeRecent() }
+        }
+        return ok
+    }
+
     private static let syncLog = Logger(subsystem: "com.noopapp.noop", category: "sync")
 
     /// Post-download stage: recompute sleep, recovery and strain from what was saved, then refresh the dashboard.
@@ -165,14 +204,7 @@ final class AppModel: ObservableObject {
         if LaunchMode.diagnostics { AppModel.syncLog.notice("Processing: started (download \(downloadComplete ? "complete" : "ended early", privacy: .public))") }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            var ok = await self.intelligence.analyzeRecent()
-            // A periodic run may already be scoring; wait for it (bounded) and score again so this pull is included.
-            var waited = 0
-            while !ok, self.intelligence.computing, waited < 120 {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                waited += 1
-                if !self.intelligence.computing { ok = await self.intelligence.analyzeRecent() }
-            }
+            let ok = await self.scoreWhenFree()
             await self.repo.refresh()
             self.repo.dataVersion += 1
             self.live.processingStatus = nil

@@ -7,7 +7,7 @@
 | Wake anchor or bedtime policy | [SleepSchedule.recommend](../../Backend/StrandAnalytics/Sources/StrandAnalytics/SleepSchedule.swift) | SleepScheduleTests and SleepScheduleIntegrationTests. Inspect AlarmController when changing the deadline input or delivery. |
 | Session boundaries, stages or duration | [Sleep session model](../SLEEP_SESSIONS.md), StrandAnalytics SleepStager and feature SleepSessionsCard | Run SleepStagerTests and SleepSessionClassifierTests. Trace changed stage or wake-day semantics through observedSleep, Trends and the target ledger. |
 
-Bedtime consistency comes from [SleepDetailView.consistency](../../Apps/Strand/Features/Sleep/SleepDetailView.swift). Check ZoneTimelineTests when changing the wearer’s wall-clock day. Historical performance comes from [SleepPerformance](../../Backend/StrandAnalytics/Sources/StrandAnalytics/FitnessEstimates.swift) and FitnessEstimatesTests.
+Bedtime consistency comes from [SleepDetailView.consistency](../../Apps/Strand/Features/Sleep/SleepDetailView.swift). Check ZoneTimelineTests and IncrementalScorerTravelTests when changing the wearer’s wall-clock day. Usual sleep time and night/nap labels read each night on the clock it was slept on ([time zone rules](../sprints/TIME_ZONE_CHANGES.md)). Historical performance comes from [SleepPerformance](../../Backend/StrandAnalytics/Sources/StrandAnalytics/FitnessEstimates.swift) and FitnessEstimatesTests.
 
 Targets are minutes for the night after the as-of day. The ledger uses covered NOOP wake dates, counted naps and calibrated exertion. Missing coverage can withhold debt while leaving a target. Sleep-goal alarms use the target set that evening. A change to exertion inputs crosses into Strain. [Measurement contract](../MEASUREMENT_VALIDITY.md)
 

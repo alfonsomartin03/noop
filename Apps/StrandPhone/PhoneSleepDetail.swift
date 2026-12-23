@@ -37,8 +37,8 @@ extension PhoneDetailView {
                 }
             }
             card("Night") {
-                row("Fell asleep around", v["sleepStartTs"].map(time))
-                row("Woke up", v["sleepEndTs"].map(time))
+                row("Fell asleep around", v["sleepStartTs"].map { time($0, utcOffsetMin: v["sleepUtcOffsetMin"]) })
+                row("Woke up", v["sleepEndTs"].map { time($0, utcOffsetMin: v["sleepUtcOffsetMin"]) })
                 row("Time in bed", v["timeInBedMin"].map(hm))
                 row("Hours of sleep", asleep.map(hm))
                 row("Awake", v["awakeMin"].map(hm))
