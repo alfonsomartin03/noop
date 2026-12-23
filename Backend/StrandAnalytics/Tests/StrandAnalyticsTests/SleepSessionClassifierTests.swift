@@ -11,6 +11,8 @@ final class SleepSessionClassifierTests: XCTestCase {
         return c
     }()
 
+    let zones = ZoneTimeline(entries: [ZoneEntry(since: 0, id: "America/New_York")])
+
     /// Unix time for 2026-10-<day> hh:mm New York.
     func t(_ day: Int, _ h: Int, _ m: Int = 0, month: Int = 10) -> Int {
         Int(cal.date(from: DateComponents(year: 2026, month: month, day: day, hour: h, minute: m))!.timeIntervalSince1970)
@@ -30,7 +32,7 @@ final class SleepSessionClassifierTests: XCTestCase {
     }
 
     func classify(_ eps: [SleepSession], habit: SleepHabit = .fallback, corrections: [SleepCorrection] = []) -> [ClassifiedSleepSession] {
-        SleepSessionClassifier.classify(eps, habit: habit, corrections: corrections, calendar: cal)
+        SleepSessionClassifier.classify(eps, habit: habit, corrections: corrections, minuteOfDay: zones.minuteOfDay, wakeDay: zones.dayString)
     }
 
     // MARK: basic
@@ -196,15 +198,34 @@ final class SleepSessionClassifierTests: XCTestCase {
 
     func testHabitLearnsNightShift() {
         let prim = (1...7).map { d in (start: t(d, 8), end: t(d, 15)) }
-        let h = SleepHabit.learn(primaries: prim, calendar: cal)
+        let h = SleepHabit.learn(primaries: prim, minuteOfDay: zones.minuteOfDay)
         XCTAssertEqual(h.midpointMinute, 11 * 60 + 30, accuracy: 5)
         XCTAssertEqual(h.typicalMinutes, 420)
     }
 
     func testHabitAcrossMidnightCircularMean() {
         let prim = [(t(1, 23), t(2, 7)), (t(3, 0), t(3, 8)), (t(3, 22, 30), t(4, 6, 30))].map { (start: $0.0, end: $0.1) }
-        let h = SleepHabit.learn(primaries: prim, calendar: cal)
+        let h = SleepHabit.learn(primaries: prim, minuteOfDay: zones.minuteOfDay)
         XCTAssertEqual(h.midpointMinute, 3 * 60, accuracy: 20)
+    }
+
+    // MARK: travel
+
+    /// Ten nights 23:00–07:00 in New York, then a flight to Tokyo (+13 h) and three nights at the same local hours.
+    func testUsualHoursFollowTheWearerAcrossAZoneChange() {
+        let flight = t(11, 12)
+        let trip = ZoneTimeline(entries: [ZoneEntry(since: 0, id: "America/New_York"), ZoneEntry(since: flight, id: "Asia/Tokyo")])
+        let home = (1...10).map { d in (start: t(d, 23), end: t(d + 1, 7)) }
+        let habit = SleepHabit.learn(primaries: home, minuteOfDay: trip.minuteOfDay)
+        XCTAssertEqual(habit.midpointMinute, 3 * 60, accuracy: 1)
+
+        // 23:00–02:00 and 04:00–07:00 in Tokyo: one interrupted night at the usual hours, not a sleep and a nap.
+        let shift = 13 * 3600
+        let a = ep(t(13, 23) - shift, t(14, 2) - shift), b = ep(t(14, 4) - shift, t(14, 7) - shift)
+        let s = SleepSessionClassifier.classify([a, b], habit: habit, minuteOfDay: trip.minuteOfDay, wakeDay: trip.dayString)
+        XCTAssertEqual(s.map(\.kind), [.interruptedPrimary])
+        XCTAssertEqual(s.first?.confidence, 0.9)
+        XCTAssertEqual(trip.dayString(b.end), "2026-10-14")
     }
 }
 

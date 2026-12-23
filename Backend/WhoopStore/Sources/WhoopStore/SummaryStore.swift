@@ -44,7 +44,7 @@ public struct DailySummary: Equatable, Codable, Sendable {
         "sleepNeedModel": "version", "sleepTargetMin": "min", "sleepBaselineMin": "min",
         "sleepCatchUpMin": "min", "sleepExertionMin": "min", "sleepDebtMin": "min", "sleepDebtCoveredNights": "count",
         "sleepExertionStrain": "strain (0–21)", "sleepExertionCoverage": "share", "sleepDebtAfterTargetMin": "min",
-        "sleepStartTs": "unix s", "sleepEndTs": "unix s", "kcal": "kcal", "avgHr": "bpm", "maxHr": "bpm",
+        "sleepStartTs": "unix s", "sleepEndTs": "unix s", "sleepUtcOffsetMin": "min", "kcal": "kcal", "avgHr": "bpm", "maxHr": "bpm",
         "activeMin": "min", "zone1Min": "min", "zone2Min": "min", "zone3Min": "min", "zone4Min": "min", "zone5Min": "min",
     ]
 }
@@ -58,9 +58,12 @@ public struct WorkoutSummary: Equatable, Codable, Sendable {
     public let avgHr: Int?
     public let maxHr: Int?
     public let kcal: Double?
-    public init(sport: String, startTs: Int, durationMin: Double, strain: Double?, avgHr: Int?, maxHr: Int?, kcal: Double?) {
+    /// The wearer's clock at the start, minutes from UTC; nil in summaries built before it was recorded.
+    public let utcOffsetMin: Int?
+    public init(sport: String, startTs: Int, durationMin: Double, strain: Double?, avgHr: Int?, maxHr: Int?, kcal: Double?,
+                utcOffsetMin: Int? = nil) {
         self.sport = sport; self.startTs = startTs; self.durationMin = durationMin; self.strain = strain
-        self.avgHr = avgHr; self.maxHr = maxHr; self.kcal = kcal
+        self.avgHr = avgHr; self.maxHr = maxHr; self.kcal = kcal; self.utcOffsetMin = utcOffsetMin
     }
 }
 

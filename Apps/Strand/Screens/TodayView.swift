@@ -277,26 +277,13 @@ private struct WeekStrip: View {
     let byDay: [String: DailyMetric]
     let pick: (String) -> Void
 
-    private static let cal: Calendar = { var c = Calendar(identifier: .gregorian); c.firstWeekday = 2; return c }()
-    private static let parser: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f
-    }()
+    private static let cal = DayKey.utc
 
-    static func date(_ day: String) -> Date? { parser.date(from: day) }
-    static func string(_ d: Date) -> String { parser.string(from: d) }
-
-    /// The seven yyyy-MM-dd strings of the week (Mon…Sun) that contains `day`.
-    static func days(inWeekOf day: String) -> [String] {
-        guard let d = date(day), let start = cal.dateInterval(of: .weekOfYear, for: d)?.start else { return [] }
-        return (0..<7).compactMap { cal.date(byAdding: .day, value: $0, to: start) }.map(string)
-    }
-
-    private var week: [String] { Self.days(inWeekOf: activeDay) }
-    private var todayString: String { Self.string(Date()) }
+    private var week: [String] { DayKey.week(containing: activeDay) }
+    private var todayString: String { Repository.dayString(Date()) }
 
     private func shiftWeek(_ delta: Int) {
-        guard let d = Self.date(activeDay), let moved = Self.cal.date(byAdding: .day, value: 7 * delta, to: d) else { return }
-        let target = Self.string(moved)
+        guard let target = DayKey.shift(activeDay, by: 7 * delta) else { return }
         pick(target > todayString ? todayString : target)
     }
 
@@ -319,7 +306,7 @@ private struct WeekStrip: View {
     }
 
     private func tile(_ day: String) -> some View {
-        let date = Self.date(day)
+        let date = DayKey.date(day)
         let selected = day == activeDay
         let isFuture = day > todayString
         let rec = byDay[day]?.recovery

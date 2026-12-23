@@ -434,6 +434,8 @@ struct WorkoutDetailView: View {
     }
 
     private static func dateText(_ ts: Int) -> String {
-        Date(timeIntervalSince1970: TimeInterval(ts)).formatted(date: .abbreviated, time: .omitted)
+        var style = Date.FormatStyle(date: .abbreviated, time: .omitted)
+        style.timeZone = ZoneTimeline.shared.zone(at: ts)
+        return Date(timeIntervalSince1970: TimeInterval(ts)).formatted(style)
     }
 }

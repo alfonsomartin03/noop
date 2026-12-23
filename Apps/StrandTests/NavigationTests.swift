@@ -122,4 +122,17 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual(DayKey.shift("2026-12-31", by: 1), "2027-01-01")
         XCTAssertTrue(DayKey.nightName("2026-12-01").contains("→"))
     }
+
+    /// A day key is a date: its label and week don't depend on the zone the app launched in or is in now.
+    func testDayLabelsDoNotDependOnTheSystemZone() {
+        let saved = NSTimeZone.default
+        defer { NSTimeZone.default = saved }
+        let labels = ["Pacific/Pago_Pago", "America/New_York", "Asia/Tokyo", "Pacific/Kiritimati"].map { id -> [String] in
+            NSTimeZone.default = TimeZone(identifier: id)!
+            return [DayKey.long("2026-12-01"), DayKey.nightName("2026-12-01")] + DayKey.week(containing: "2026-12-01")
+        }
+        XCTAssertEqual(Set(labels).count, 1)
+        XCTAssertTrue(labels[0][0].contains("1"))
+        XCTAssertEqual(Array(labels[0].suffix(7)), ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"])
+    }
 }

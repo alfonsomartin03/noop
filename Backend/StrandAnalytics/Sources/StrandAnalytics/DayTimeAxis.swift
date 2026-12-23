@@ -50,6 +50,21 @@ public struct DayTimeAxis: Equatable, Sendable {
         return out
     }
 
+    /// Ticks on the wearer's own clock. On a day with a zone change each side keeps its own hours, and a tick less than
+    /// two hours after the previous one is left out so labels don't collide.
+    public func ticks(hours: [Int] = [0, 6, 12, 18], zones: ZoneTimeline) -> [Int] {
+        guard !zones.changes(from: start, to: end).isEmpty else { return ticks(hours: hours, zone: zones.zone(forSpan: start, end)) }
+        var out: [Int] = []
+        // Every zone's offset is a whole number of quarter hours.
+        for ts in stride(from: (start + 899) / 900 * 900, to: end, by: 900) {
+            let clock = zones.hourMinute(ts)
+            guard clock.minute == 0, hours.contains(clock.hour), ts - (out.last ?? Int.min / 2) >= 7200, end - ts >= 7200 else { continue }
+            out.append(ts)
+        }
+        out.append(end)
+        return out
+    }
+
     // MARK: Heart rate
 
     public struct Point: Equatable, Sendable {

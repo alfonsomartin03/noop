@@ -80,5 +80,10 @@ struct PhoneDetailView: View {
     }
 
     func hm(_ minutes: Double) -> String { PhoneHomeView.hm(minutes) }
-    func time(_ ts: Double) -> String { Date(timeIntervalSince1970: ts).formatted(date: .omitted, time: .shortened) }
+    /// Clock time where the wearer was then (`utcOffsetMin` from the Mac); this iPhone's zone for older summaries.
+    func time(_ ts: Double, utcOffsetMin: Double? = nil) -> String {
+        var style = Date.FormatStyle(date: .omitted, time: .shortened)
+        if let m = utcOffsetMin, let z = TimeZone(secondsFromGMT: Int(m) * 60) { style.timeZone = z }
+        return Date(timeIntervalSince1970: ts).formatted(style)
+    }
 }

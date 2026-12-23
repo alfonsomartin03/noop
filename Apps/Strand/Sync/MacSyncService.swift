@@ -1,6 +1,7 @@
 import Foundation
 import Darwin
 import WhoopStore
+import StrandAnalytics
 import StrandSync
 
 /// The Mac end of iPhone sync (#79): an explicit "receive from iPhone" switch, a pairing sheet that shows the
@@ -87,6 +88,13 @@ final class MacSyncService: ObservableObject {
             ep.onUpload = { [weak self] _ in
                 Task { @MainActor in self?.lastUpload = Date(); self?.onDataReceived() }
             }
+            // The iPhone travels with the wearer: its zone changes date their days even when this Mac stays home.
+            // `ZoneTimeline` announces a change, and AppModel re-scores. Fixture launches must not touch the real log.
+            if LaunchMode.fixtureStore == nil {
+                ep.onZones = { zones, key in
+                    ZoneTimeline.shared.merge(zones.map { ($0.since, $0.id) }, origin: Self.zoneOrigin(key))
+                }
+            }
             ep.onPaired = { [weak self] _ in
                 Task { @MainActor in
                     self?.phones = (try? self?.trust.peers()) ?? []; self?.pairingOpenUntil = nil
@@ -122,8 +130,11 @@ final class MacSyncService: ObservableObject {
 
     func forget(_ peer: TrustedPeer) {
         try? trust.revoke(publicKey: peer.publicKey)
+        ZoneTimeline.shared.stopFollowing(origin: Self.zoneOrigin(peer.publicKey))
         phones = (try? trust.peers()) ?? []
     }
+
+    nonisolated private static func zoneOrigin(_ key: Data) -> String { "phone:" + DeviceIdentity.fingerprint(key) }
 
     var fingerprint: String {
         (try? trust.identity()).map { DeviceIdentity.fingerprint($0.publicKey) } ?? "–"

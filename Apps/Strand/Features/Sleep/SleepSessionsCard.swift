@@ -106,7 +106,9 @@ struct SleepSessionsCard: View {
         }
     }
     private func time(_ t: Int) -> String {
-        Date(timeIntervalSince1970: TimeInterval(t)).formatted(.dateTime.weekday(.abbreviated).hour().minute())
+        var style = Date.FormatStyle.dateTime.weekday(.abbreviated).hour().minute()
+        style.timeZone = ZoneTimeline.shared.zone(at: t)
+        return Date(timeIntervalSince1970: TimeInterval(t)).formatted(style)
     }
     private func duration(_ s: Int) -> String { s >= 3600 ? "\(s / 3600)h \(s % 3600 / 60)m" : "\(s / 60)m" }
 }

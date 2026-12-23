@@ -123,6 +123,30 @@ final class AlarmControllerTests: XCTestCase {
         }
     }
 
+    // MARK: time zone changes
+
+    func testZoneChangeKeepsTheWallClockTimeAndRearmsTheStrap() {
+        let saved = NSTimeZone.default
+        defer { NSTimeZone.default = saved }
+        NSTimeZone.default = TimeZone(identifier: "America/New_York")!
+        verifiedCapabilities()
+        let clock = Clock(Date(timeIntervalSince1970: 1_792_497_600))   // 2026-10-20 12:00 UTC
+        let link = FakeLink()
+        let a = AlarmController(defaults: defaults, now: { clock.now }, notifier: FakeNotifier(), history: { nil })
+        a.attach(link: link)
+        a.save(AlarmSpec(hour: 7, minute: 0, weekdays: Set(1...7), mode: .exact))
+        let home = a.next!.deadline
+        XCTAssertEqual(home.timeIntervalSince1970, 1_792_497_600 + 23 * 3600)      // 07:00 EDT on the 21st
+        let sent = link.last?.seq
+
+        NSTimeZone.default = TimeZone(identifier: "Europe/Madrid")!
+        a.timeZoneChanged()
+        XCTAssertEqual(a.next!.deadline, home.addingTimeInterval(-6 * 3600))        // 07:00 CEST
+        XCTAssertNotEqual(link.last?.seq, sent, "the strap's stored time moves too")
+        guard case .set(let target)? = link.last?.cmd else { return XCTFail("expected a new stored time") }
+        XCTAssertEqual(Double(target), a.next!.deadline.timeIntervalSince1970, accuracy: 2)
+    }
+
     // MARK: existing behaviour
 
     func testOneOffAlarmSwitchesOffAfterRinging() throws {

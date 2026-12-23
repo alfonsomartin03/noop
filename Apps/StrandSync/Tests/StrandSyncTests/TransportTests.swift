@@ -278,6 +278,23 @@ final class TransportTests: XCTestCase {
         XCTAssertEqual(shown.last?.values["strain"], 11.2)
     }
 
+    func testMacGetsThePhonesTimeZoneLogOnceWithTheScoreRequest() async throws {
+        let mac = makeMac(), phone = makePhone(mac)
+        try await pairBoth(mac, phone)
+        var got: [[ZoneSighting]] = [], from: [Data] = []
+        mac.onZones = { got.append($0); from.append($1) }
+        let log = [ZoneSighting(since: 1000, id: "America/New_York"), ZoneSighting(since: 5000, id: "Europe/Madrid")]
+        try await phone.refreshScores(into: phoneStore, zones: log)
+        try await phone.refreshScores(into: phoneStore)
+        XCTAssertEqual(got, [log])
+        XCTAssertEqual(from, [phoneID.publicKey])
+    }
+
+    func testScoreRequestWithoutAZoneLogStillReads() throws {
+        let old = Data(#"{"since":3}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(SummaryRequest.self, from: old).zones)
+    }
+
     func testScoresStayOnThePhoneWhenTheMacIsGone() async throws {
         let mac = makeMac(), phone = makePhone(mac)
         try await pairBoth(mac, phone)

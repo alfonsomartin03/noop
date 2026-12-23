@@ -4,8 +4,17 @@ import WhoopStore
 /// "Send me the daily summaries that changed after revision `since`", with the archive the phone's cache came from.
 /// Replies are pages of at most `pageSize`. Revisions only mean something within one archive: when the phone's
 /// archive is missing or different (restored, replaced, a fresh copy), the Mac answers from 0 with `reset`.
-struct SummaryRequest: Codable { let since: Int64; let archiveId: String?; let generation: Int? }
+/// `zones` is the phone's own time-zone log (it travels with the wearer; the Mac may not). Optional both ways: an older
+/// Mac ignores it and an older phone leaves it out.
+struct SummaryRequest: Codable { let since: Int64; let archiveId: String?; let generation: Int?; var zones: [ZoneSighting]? = nil }
 struct SummaryPage: Codable { let archiveId: String; let generation: Int; let reset: Bool; let summaries: [DailySummary] }
+
+/// The phone's clock moved to zone `id` (IANA name) at `since` (Unix seconds).
+public struct ZoneSighting: Codable, Equatable, Sendable {
+    public let since: Int
+    public let id: String
+    public init(since: Int, id: String) { self.since = since; self.id = id }
+}
 
 // SyncEndpoints.swift — the two ends of a phone ↔ Mac session (#79), over any `ByteStream`.
 
@@ -25,6 +34,8 @@ public final class MacSyncEndpoint {
     public var onUpload: ((SyncReceipt) -> Void)?
     /// Called when a phone is pinned.
     public var onPaired: ((TrustedPeer) -> Void)?
+    /// Called with a phone's time-zone log and its public key, before its scores are sent.
+    public var onZones: (([ZoneSighting], Data) -> Void)?
     private let lock = NSLock()
 
     public static let pageSize = 400
@@ -79,6 +90,7 @@ public final class MacSyncEndpoint {
             case .summaries:
                 do {
                     let req = try JSONDecoder().decode(SummaryRequest.self, from: body)
+                    if let zones = req.zones, !zones.isEmpty { onZones?(zones, session.peerKey) }
                     let id = try await ingestor.store.syncArchiveIdentity()
                     let reset = req.archiveId != id.archiveId || req.generation != id.generation
                     let page = try await ingestor.store.dailySummaries(deviceId: summaryDeviceId,
@@ -161,15 +173,18 @@ public final class PhoneSyncClient: SyncTransport {
     public func send(_ envelope: Data) async throws -> Data { try await request(.upload, envelope) }
 
     /// Asks the Mac for every daily summary newer than what `store` has cached and caches it. Returns days changed.
-    /// The Mac scores on its own schedule; a day uploaded just now may appear on a later call.
+    /// The Mac scores on its own schedule; a day uploaded just now may appear on a later call. `zones` is this phone's
+    /// time-zone log, so the Mac files the days on the wearer's clock.
     @discardableResult
-    public func refreshScores(into store: WhoopStore) async throws -> Int {
+    public func refreshScores(into store: WhoopStore, zones: [ZoneSighting] = []) async throws -> Int {
         var changed = 0
+        var toSend = zones.isEmpty ? nil : zones
         while true {
             let source = try await store.scoreCacheArchive()
             let since = try await store.cachedSummaryRevision()
             let data = try await request(.summaries, try JSONEncoder().encode(
-                SummaryRequest(since: since, archiveId: source?.archiveId, generation: source?.generation)))
+                SummaryRequest(since: since, archiveId: source?.archiveId, generation: source?.generation, zones: toSend)))
+            toSend = nil
             let page = try JSONDecoder().decode(SummaryPage.self, from: data)
             if page.reset {
                 try await store.resetScoreCache(archive: SyncArchiveRef(archiveId: page.archiveId, generation: page.generation))

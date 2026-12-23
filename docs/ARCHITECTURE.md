@@ -60,6 +60,7 @@ Rules: add migrations, never edit applied ones; keep missing, unknown, partial a
 
 ## Analytics rules
 
+- Days and past clock times come from `ZoneTimeline`, never from the current system zone. Days are back to back across a time-zone change. A paired iPhone's zone changes count too. `ZoneTimeline.didChange` moves alarms and re-scores the days it reached. [Rules and limits](sprints/TIME_ZONE_CHANGES.md)
 - Imported WHOOP results and NOOP estimates are different sources; agreement is a compatibility check, not validation. Nothing is clinically validated.
 - Missing observation is not zero, awake or sleep. Stage hypnograms come only from genuine timestamped stages.
 - Baselines are causal (prior days, compatible metric identity). Load counts supported awake time only (scoring v5).

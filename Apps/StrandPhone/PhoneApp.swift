@@ -3,6 +3,7 @@ import CoreBluetooth
 import Network
 import WhoopProtocol
 import WhoopStore
+import StrandAnalytics
 import StrandSync
 import StrandDesign
 
@@ -15,6 +16,9 @@ struct PhoneApp: App {
     var body: some Scene {
         WindowGroup {
             PhoneHomeView().environmentObject(sync).environmentObject(collector)
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                    ZoneTimeline.companion.refreshFromSystem()
+                }
                 .onAppear {
                     collector.onDataSaved = { sync.loadSoon() }
                     // After each strap download, hand the data to the Mac if one is paired (and reachable).
@@ -52,6 +56,7 @@ final class PhoneSyncModel: ObservableObject {
     private var client: PhoneSyncClient?
 
     init() {
+        ZoneTimeline.companion.startTracking()   // where the wearer is, for the Mac to date their days
         macs = (try? trust.peers()) ?? []
         lastSync = UserDefaults.standard.object(forKey: Self.lastSyncKey) as? Date
     }
@@ -108,7 +113,9 @@ final class PhoneSyncModel: ObservableObject {
                 syncError = "Couldn't send everything; it stays on this iPhone (\(r.stopReason ?? "no reply"))"
             }
             // Scores are worth fetching even when an upload was refused, unless the Mac can't be reached at all.
-            let changed = try await c.refreshScores(into: s)
+            ZoneTimeline.companion.refreshFromSystem()
+            let zones = ZoneTimeline.companion.snapshot.suffix(200).map { ZoneSighting(since: $0.since, id: $0.id) }
+            let changed = try await c.refreshScores(into: s, zones: zones)
             if r.stoppedAt == nil {
                 syncError = nil
                 lastSync = Date()
@@ -487,7 +494,8 @@ struct PhoneWeekStrip: View {
     let pick: (String) -> Void
 
     // Day arithmetic is shared and DST-tested (`ScoreHistory`); days are the Mac's labels, never re-zoned.
-    private static let cal: Calendar = { var c = Calendar(identifier: .gregorian); c.firstWeekday = 2; return c }()
+    // Built on use: a stored calendar would keep the zone the app launched in.
+    private static var cal: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = .current; c.firstWeekday = 2; return c }
     static func date(_ day: String) -> Date? { ScoreHistory.noon(day, calendar: cal) }
     static func string(_ d: Date) -> String { ScoreHistory.day(d, calendar: cal) }
 
