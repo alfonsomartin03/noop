@@ -142,7 +142,7 @@ struct TodayView: View {
                         // The same stage-over-the-night staircase as the Sleep tab (genuine timestamped stages only).
                         Hypnogram(intervals: tl, height: 84, showsStageAxis: false,
                                   nightStart: night.map { Date(timeIntervalSince1970: TimeInterval($0.startTs)) },
-                                  timeZone: night.map { ZoneTimeline.shared.zone(forSpan: $0.startTs, $0.endTs) } ?? .autoupdatingCurrent)
+                                  timeZone: night.map { ZoneTimeline.shared.displayZone(forSpan: $0.startTs, $0.endTs) } ?? .autoupdatingCurrent)
                     } else {
                         SleepStageBar(deep: d?.deepMin, rem: d?.remMin, light: d?.lightMin)
                     }

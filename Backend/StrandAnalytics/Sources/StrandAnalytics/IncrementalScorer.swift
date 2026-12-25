@@ -82,6 +82,7 @@ public enum IncrementalScorer {
         [String(scoringVersion), String(generation), CardioLoad.loadVersion, CardioLoad.detectorVersion,
          StrainScorer.indexVersion, SupportedHR.policyVersion, HRCalibration.version,
          MetricIdentity.noopVitalsVersion, SleepStager.stagingMethod, SleepStager.napDetectionVersion, SleepStager.fragmentQuietVersion,
+         SleepStager.vibrationVersion,
          SleepSessionClassifier.version, SkinTemperature.version, WristWear.version].joined(separator: "|")
     }
 

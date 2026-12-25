@@ -89,6 +89,23 @@ final class ZoneTimelineTests: XCTestCase {
         XCTAssertEqual(travel.to, ts(2026, 10, 20, 22))       // Madrid midnight
     }
 
+    func testTheWholeTravelDayIsShownOnTheNewClock() {
+        let change = ts(2026, 3, 4, 18)
+        let tl = trip("America/New_York", "Europe/London", at: change)
+        let flightSleep = (ts(2026, 3, 4, 4), ts(2026, 3, 4, 8)), napEnd = ts(2026, 3, 4, 17)
+        XCTAssertEqual(tl.displayZone(forSpan: flightSleep.0, flightSleep.1).identifier, "Europe/London")
+        XCTAssertEqual(tl.displayZone(at: napEnd).identifier, "Europe/London")
+        XCTAssertEqual(tl.displayZone(at: change + 3 * 86_400).identifier, "Europe/London")
+        XCTAssertEqual(tl.displayZone(at: ts(2026, 3, 3, 13)).identifier, "America/New_York", "earlier days keep their clock")
+        XCTAssertEqual(tl.zone(at: napEnd).identifier, "America/New_York", "labels are still judged on the clock in force")
+        // A night begun the evening before the move belongs to, and reads on the clock of, the day it ends on.
+        XCTAssertEqual(tl.displayZone(forSpan: ts(2026, 3, 4, 3), ts(2026, 3, 4, 10)).identifier, "Europe/London")
+        // Flying west behaves the same.
+        let west = trip("Europe/Madrid", "America/New_York", at: ts(2026, 10, 20, 12))
+        XCTAssertEqual(west.displayZone(at: ts(2026, 10, 20, 6)).identifier, "America/New_York")
+        XCTAssertEqual(west.displayZone(at: ts(2026, 10, 19, 6)).identifier, "Europe/Madrid")
+    }
+
     func testFlyingWestLengthensTheDay() {
         let tl = trip("Europe/Madrid", "America/New_York", at: ts(2026, 10, 20, 12))
         let travel = tl.dayRange("2026-10-20")!

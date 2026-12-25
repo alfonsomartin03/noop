@@ -31,9 +31,9 @@ struct SleepDetailView: View {
         guard let r = DayMath.range(key) else { return nil }
         return SleepTimeline.pick(sessions, range: r, day: day)
     }
-    /// Zone the shown night was slept in; every clock time of that night is read in it.
+    /// The clock the shown night's day is read on; every clock time of that night uses it.
     private var nightZone: TimeZone {
-        tonight.map { ZoneTimeline.shared.zone(forSpan: $0.startTs, $0.endTs) } ?? .autoupdatingCurrent
+        tonight.map { ZoneTimeline.shared.displayZone(forSpan: $0.startTs, $0.endTs) } ?? .autoupdatingCurrent
     }
     /// Real sleep onset / final wake as unix seconds (stage timeline), falling back to the session's bed / wake times.
     private var onsetWake: (onset: Int, wake: Int)? {

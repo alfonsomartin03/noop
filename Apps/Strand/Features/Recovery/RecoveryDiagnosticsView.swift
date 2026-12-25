@@ -50,7 +50,7 @@ struct RecoveryDiagnosticsView: View {
     }
 
     private static func label(_ s: CachedSleepSession) -> String {
-        let z = ZoneTimeline.shared.zone(forSpan: s.startTs, s.endTs)
+        let z = ZoneTimeline.shared.displayZone(forSpan: s.startTs, s.endTs)
         return "\(ZoneTimeline.shared.dayString(s.endTs))  \(ZoneTimeline.shared.clock(s.startTs, in: z)) → \(ZoneTimeline.shared.clock(s.endTs, in: z))"
     }
 
@@ -58,7 +58,7 @@ struct RecoveryDiagnosticsView: View {
 
     @ViewBuilder private func content(_ r: Report) -> some View {
         let v = r.vitals
-        let z = ZoneTimeline.shared.zone(forSpan: r.session.startTs, r.session.endTs)
+        let z = ZoneTimeline.shared.displayZone(forSpan: r.session.startTs, r.session.endTs)
         let clock = { (t: Int) in ZoneTimeline.shared.clock(t, in: z) }
 
         card("Sleep window") {

@@ -1,6 +1,6 @@
 # Nap detection (issue #19)
 
-Status: **audit + evidence fixes implemented and unit-tested (`nap-evidence-v2`/`v3`, `sessions-v2`; low-evidence spans stay correctable). No labelled real-world evaluation has been run**, so no accuracy improvement is claimed. Code: `SleepStager.detectSleep` (episodes, nap evidence), `SleepSessionClassifier` (primary / nap / uncertain labels).
+Status: **audit + evidence fixes implemented and unit-tested (`nap-evidence-v2`–`v4`, `sessions-v2`/`v3`, `vibration-v1`; low-evidence spans stay correctable). No labelled real-world evaluation has been run**, so no accuracy improvement is claimed. Code: `SleepStager.detectSleep` (episodes, nap evidence), `SleepSessionClassifier` (primary / nap / uncertain labels).
 
 ## What other wearables document
 
@@ -64,10 +64,21 @@ Failure cases found (reproduced in `SleepStagerTests`):
 
 ## Change: `nap-evidence-v3` (deep-stillness naps, 2026-12-15)
 
-- Failure found: a wearer-reported afternoon nap (end ≈ 17:00, onset unknown; `retrospective_approximate`) was missed. Its still run (50 min, quiet fraction 1.00, HR in 94 % of samples' minutes) had median HR 64 against an awake-moving reference of 65 (dip 0.015, under both `fragmentMinHRDip` and `napMinHRDip`), while the wearer's sleeping level was 53. The waking-HR dip fails when resting desk HR is close to nap HR.
+- Failure found: a wearer-reported nap (`retrospective_approximate`; time kept private) was missed. Its still run (50 min, quiet fraction 1.00, HR in 94 % of samples' minutes) had a dip of 0.015 against the awake-moving reference, under both `fragmentMinHRDip` and `napMinHRDip`, though its HR was inside the wearer's sleeping band. The waking-HR dip fails when resting desk HR is close to nap HR.
 - Rule: a nap-length still run (≥ `napMinMin`, < `mainMinMin`) that no accepted span covers is a nap when its quiet fraction ≥ `napMinQuietFrac`, HR covers ≥ `napMinHRCoverage` of its minutes, median HR is inside the existing sleeping band (sleeping level + max(12 bpm, 25 %)), and ≥ `napDeepStillMinFrac` (0.90) of its gravity minutes have no sample-to-sample change ≥ `napDeepStillThresholdG` (5 mg). No sleeping-HR reference → no deep-stillness path. Main sleep is unchanged (the path only appends non-overlapping naps).
-- Evidence (one wearer's SQLite-backup copy, 2026-11-01 → 2026-12-15, aggregates only): every night still run had a deep-still fraction ≤ 0.88 (n = 56), every other daytime still run ≤ 0.78 (n = 9); the reported nap had 0.94. Replay through `AnalyticsEngine.analyzeDay` over the same 45 days: the only change is the reported nap (now a nap, 16:05–16:55 — the 15-min stillness window places onset a few minutes late); the earlier confirmed nap is unchanged; no other nap appeared. One positive event tuned on in-sample: no accuracy claim, and quiet wake while lying perfectly still with HR near sleeping level remains a possible false positive.
+- Evidence (one wearer's SQLite-backup copy, 2026-11-01 → 2026-12-15, aggregates only): every night still run had a deep-still fraction ≤ 0.88 (n = 56), every other daytime still run ≤ 0.78 (n = 9); the reported nap had 0.94. Replay through `AnalyticsEngine.analyzeDay` over the same 45 days: the only change is the reported nap (now a nap; the 15-min stillness window places onset a few minutes late); the earlier confirmed nap is unchanged; no other nap appeared. One positive event tuned on in-sample: no accuracy claim, and quiet wake while lying perfectly still with HR near sleeping level remains a possible false positive.
 - Tests: `SleepStagerTests.testDeeplyStillNapWithoutWakingHRDipIsANap`, `testQuietButNotDeeplyStillLowDipSpanIsNotANap`, `testDeeplyStillSpanAboveSleepingBandIsNotANap`. The version is part of `IncrementalScorer.algorithmKey`, so stored days re-score once.
+
+## Change: `nap-evidence-v4`, `vibration-v1`, `sessions-v3` (2026-12-24)
+
+Two wearer-reported misses, reproduced from a private SQLite-backup copy (dates and times kept private):
+
+- **Flight sleep.** Cabin vibration puts changes ≥ 20 mg in most sleeping minutes, so one stretch of sleep became two short fragments, both labelled naps. Its deep-still fraction (< 5 mg) was 0.00, against ≥ 0.15 for every night fragment in a bed. Rule (`SleepStager.adjustForVibration`): in a stretch ≥ 20 min with a deep-still fraction ≤ 0.10, minutes are quiet below 40 mg, provided HR is recorded and at or under the wearer's sleeping level and ≥ 10 % below waking HR (≥ 25 % when no sleeping level is known). Staging uses the same threshold there.
+- **Nap after hard exercise.** A still span (quiet 0.91) had a dip of only 0.083 against the day reference, but about 0.2 against the time just before and just after. Rule: a still span is also a nap when its HR is ≥ 10 % below the moving HR on both sides within 90 min. It needs quiet ≥ 0.85, measured on its still runs, and HR in the sleeping band; the band widens to max(18 bpm, 35 %) when the contrast is ≥ 15 %.
+- Found by `SleepEdgeCaseTests`: ordinary turning over (0.89 quiet) hid naps and short nights; a 10 min wake hid a nap; a strap left on a table all night was a main sleep (now `lowEvidence`, HR in < 20 % of minutes).
+- Nap edges take back the quiet minutes trimmed by the stillness window (≤ 7 min each side).
+- Evidence (one wearer, 70 days, before/after replay through `IncrementalScorer`): the only new sessions are the two reported sleeps; every other main sleep keeps its times, and the two earlier naps grow by 7–8 min. The detected nap end was within 6 min of the reported one. One flight and one nap, tuned in-sample: no accuracy claim.
+- Known limits: a passenger sitting very still, awake, with HR at sleeping level can read as asleep; turbulence above 40 mg in most minutes still hides sleep; a nap found by the two-sided rule appears only after about 5 min of moving about.
 
 ## Real-data replay (first v2 cut, 2026-11-13)
 

@@ -24,6 +24,8 @@ Strap data is UTC seconds and never needs converting. What a zone change affects
 5. **A change re-scores only the days whose boundaries moved**, through the scorer's existing `range` reason, plus days whose baselines depend on them.
 6. **Alarms and check-in reminders keep their wall-clock time** in the new zone.
 
+7. **Each day is shown on one clock: the last one the wearer was on that day** (`ZoneTimeline.displayZone`). After landing, the whole current day reads in the new local time, including the sleep and workouts before the change. Earlier days keep their clock. This is display only; rule 2 still decides labels and habit.
+
 ## Work
 
 | Step | Where | Proof |
@@ -34,6 +36,7 @@ Strap data is UTC seconds and never needs converting. What a zone change affects
 | D. iPhone logs its zone and sends it with the score request (optional field, older apps ignore it) | `StrandSync`, `StrandPhone`, `MacSyncService` | `TransportTests` |
 | E. React at once: alarms, reminders, scores, screens | `AppModel`, `AlarmController` | `AlarmControllerTests` |
 | F. Day labels, chart ticks and past clock times independent of the launch zone | `DayKey`, `DayTimeAxis`, screens | `DayTimeAxisTests`, `NavigationTests` |
+| G. One display clock per day | `ZoneTimeline.displayZone`, screens, `SummaryDetailBuilder` | `ZoneTimelineTests`, `DayTimeAxisTests` |
 
 ## Limits
 

@@ -187,6 +187,14 @@ public final class ZoneTimeline: @unchecked Sendable {
     /// of the same night are always shown on one consistent clock.
     public func zone(forSpan start: Int, _ end: Int) -> TimeZone { zone(at: start + (end - start) / 2) }
 
+    /// The one clock everything on the wearer's day containing `ts` is SHOWN on: the last one they were on that day. After a
+    /// move the whole current day, the sleep and workouts before it included, reads in the new local time, while earlier
+    /// days keep theirs. Display only: habits and labels are judged with `zone(at:)`, on the clock that was in force.
+    public func displayZone(at ts: Int) -> TimeZone { zone(at: (dayRange(dayString(ts))?.to ?? ts + 1) - 1) }
+
+    /// The display clock for a night or any other span: that of the day it ends on, so both ends read on one clock.
+    public func displayZone(forSpan start: Int, _ end: Int) -> TimeZone { displayZone(at: max(start, end)) }
+
     private func calendar(_ zone: TimeZone) -> Calendar {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = zone
@@ -256,11 +264,11 @@ public final class ZoneTimeline: @unchecked Sendable {
         return (c.hour ?? 0, c.minute ?? 0)
     }
 
-    /// "7:42 AM" style clock text in `zone` (default: zone in force at `ts`), honouring the user's 12/24 h locale.
+    /// "7:42 AM" style clock text in `zone` (default: the day's display zone), honouring the user's 12/24 h locale.
     public func clock(_ ts: Int, in zone: TimeZone? = nil) -> String {
         let f = DateFormatter()
         f.locale = .autoupdatingCurrent
-        f.timeZone = zone ?? self.zone(at: ts)
+        f.timeZone = zone ?? displayZone(at: ts)
         f.dateStyle = .none; f.timeStyle = .short
         return f.string(from: Date(timeIntervalSince1970: TimeInterval(ts)))
     }

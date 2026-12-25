@@ -439,11 +439,11 @@ struct WorkoutsView: View {
     }()
 
     private func dateLabel(_ ts: Int) -> String {
-        Self.dateFmt.timeZone = ZoneTimeline.shared.zone(at: ts)   // where the wearer was then
+        Self.dateFmt.timeZone = ZoneTimeline.shared.displayZone(at: ts)
         return Self.dateFmt.string(from: Date(timeIntervalSince1970: TimeInterval(ts)))
     }
     private func timeLabel(_ ts: Int) -> String {
-        Self.timeFmt.timeZone = ZoneTimeline.shared.zone(at: ts)
+        Self.timeFmt.timeZone = ZoneTimeline.shared.displayZone(at: ts)
         return Self.timeFmt.string(from: Date(timeIntervalSince1970: TimeInterval(ts)))
     }
 

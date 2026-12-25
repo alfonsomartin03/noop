@@ -29,6 +29,8 @@
 - **Primary per wake day** (`dayString(end)`): among sessions with ≥ 3 h asleep, or ≥ 40 % of the typical night when
   centred in the habitual window, the one with the highest `asleep_h × circadian weight` (1.0 at the habitual
   midpoint → 0.5 twelve hours away). A long day sleep wins over a short night nap; a short night sleep can be a nap.
+- **Short night** (`sessions-v3`): when nothing that day reaches those bars, the best sleep of ≥ 60 min centred in the
+  usual sleeping hours (habit midpoint ± half the typical length) is the main sleep. Recovery still needs ≥ 3 h asleep.
 - **Nap**: any other session with ≥ 20 min asleep and an episode ≥ 30 min. **Uncertain**: shorter / weaker
   (detection resolution is ~15 min); excluded from totals until confirmed.
 - **Provisional**: sessions still being recorded keep confidence ≤ 0.5; every sync re-labels them.

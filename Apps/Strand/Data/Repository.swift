@@ -165,6 +165,7 @@ final class Repository: ObservableObject {
 
         // Assign only what changed: every assignment invalidates every view observing the repository, and most
         // refreshes (periodic scoring, post-sync) find the same rows.
+        let before = (days, sleeps, recentSleepEpisodes)
         assign(\.days, Self.mergeDaily(imported: imported, computed: computed))
         // Main sleep only for the nightly views; an interrupted night's episodes are recombined into one row (its awake
         // gaps kept as wake) so the night isn't shown as its longest fragment.
@@ -176,6 +177,9 @@ final class Repository: ObservableObject {
         assign(\.sleepNeedNights, rows.sleepNeedNights)
         assign(\.sleepExertion, rows.sleepExertion)
         assign(\.loaded, true)
+        // Pages load a day's sleep and charts once per `dataVersion`. Without this, a night found by background scoring
+        // showed its totals beside "No sleep recorded" until the next sync.
+        if before != (days, sleeps, recentSleepEpisodes) { dataVersion += 1 }
     }
 
     /// Key-path setter rather than `inout`: an inout access writes the property back (and publishes) even when unchanged.

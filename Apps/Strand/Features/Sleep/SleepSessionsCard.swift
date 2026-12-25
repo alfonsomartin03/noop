@@ -53,7 +53,7 @@ struct SleepSessionsCard: View {
                 .background(tint(r.kind).opacity(0.15), in: Capsule())
                 .foregroundStyle(tint(r.kind))
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(time(r.start)) – \(time(r.end)) · \(duration(r.end - r.start))"
+                Text("\(time(r.start, dayOf: r.end)) – \(time(r.end, dayOf: r.end)) · \(duration(r.end - r.start))"
                      + (r.gaps > 0 ? " · \(r.gaps) awake gap\(r.gaps == 1 ? "" : "s")" : ""))
                     .font(.system(size: 13, weight: .medium).monospacedDigit()).foregroundStyle(StrandPalette.textPrimary)
                 if r.kind == "uncertain", !r.reason.isEmpty {
@@ -105,9 +105,9 @@ struct SleepSessionsCard: View {
         default: return StrandPalette.statusWarning
         }
     }
-    private func time(_ t: Int) -> String {
+    private func time(_ t: Int, dayOf end: Int) -> String {
         var style = Date.FormatStyle.dateTime.weekday(.abbreviated).hour().minute()
-        style.timeZone = ZoneTimeline.shared.zone(at: t)
+        style.timeZone = ZoneTimeline.shared.displayZone(at: end)
         return Date(timeIntervalSince1970: TimeInterval(t)).formatted(style)
     }
     private func duration(_ s: Int) -> String { s >= 3600 ? "\(s / 3600)h \(s % 3600 / 60)m" : "\(s / 60)m" }
