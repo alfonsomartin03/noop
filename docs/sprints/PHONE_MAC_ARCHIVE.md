@@ -39,7 +39,7 @@
 | Strap history (HR, R–R, temperature, gravity, steps, events) and mandatory undecoded history | Outbox only: kept until the Mac's receipt for that batch, then deleted | Everything, permanently (the archive) |
 | Scores, sleep, recovery, strain, vitals, coverage | Cache of what the Mac returned, for display (small) | Computed and stored here only |
 | Profile, sleep corrections, workout labels, check-ins | Not stored in the first release | Stays on the Mac |
-| Alarms | Not in the first release (the Mac cannot command a strap paired to the phone) | Unavailable in phone mode |
+| Alarms, HR broadcast, battery alerts | Runs and edits them (2026-12-24, see below) | Shows the phone's alarms and history; silent in companion mode |
 | Research/debug captures | Off | Existing policies |
 
 Rules:
@@ -140,11 +140,21 @@ Acceptance: tests for lost replies, duplicates, out-of-order and late batches, i
 
 - Phone screens: connection and collection status, pending outbox (count and size), last sync, and the latest daily scores returned by the Mac.
 - Mac companion mode: no strap activity; keeps all current screens with "last received" status.
-- No scoring, alarms or profile editing on the phone.
+- No scoring or profile editing on the phone. (Alarms moved to the phone on 2026-12-24.)
 
 Acceptance: collect with the Mac offline; reopen both apps; scores appear after sync; stale, partial and missing states are correct after relaunch.
 
 *2026-11-27, built (not hardware-tested):* the phone compiles the Mac's `Apps/Strand/BLE` + `Apps/Strand/Collect` and collects into its own store (= outbox) after the user taps Collect, forwards undecoded history into the outbox, and syncs after each download; the Mac has a companion-mode switch that stops all strap activity. Foreground only. Left: the hardware trial (companion mode on, strap re-paired to the iPhone, collect with the Mac offline, sync, compare), lock/relaunch behaviour, background collection as a separate gate.
+
+*2026-12-25, screens redone (not hardware-tested):* tabs for Today, Recovery, Sleep, Strain and History share one selected day. Each page leads with the score and one sentence, then the few numbers behind it. The display rule above is unchanged: static daily numbers only.
+
+*2026-12-24, built (not hardware-tested):* the phone owns everything that talks to the strap.
+
+- **Alarms:** `AlarmController` runs on the iPhone (`onDuty` = strap connected here). The strap stores the next deadline and rings by itself; NOOP repeats up to three times, about 3 min apart, until a double tap, "I'm up" or the wake notification is answered. A double tap counts even after the buzz ended.
+- **Background:** `bluetooth-central` plus a CoreBluetooth restore identifier. A lost link is a pending connection, not a scan. The live stream is held from 12 min before the wake window until dismissal, so each reading keeps the suspended app running; the strap's 10-min report (events 29/110) wakes it to start. Notifications for the deadline and repeats are also left with iOS (`backupNotices`) in case it ended NOOP.
+- **Mac:** `RecordType.alarms` (`AlarmShare`) carries the phone's whole list, slot ownership and history (deduplicated). First contact adopts the Mac's alarms once; an older Mac refuses the message after data and scores have synced.
+- **Limits:** sleep-goal alarms ring at the latest time from the phone (progress needs Mac scoring). Smart wake needs the app alive in the background. Force-quitting NOOP or restarting the iPhone stops everything but the strap's stored alarm and the scheduled notifications until NOOP is opened.
+- **Left (hardware):** overnight ring with the phone locked, repeat and double tap while suspended, relaunch by the strap, HR broadcast from the phone, battery cost.
 
 ### 4. Trusted local sync and handoff (#79)
 

@@ -20,14 +20,20 @@ struct AlarmsContent: View {
             VStack(alignment: .leading, spacing: NoopMetrics.gap) {
                 nextCard
                 SleepPlanSummaryLine()
+                if onPhone {
+                    StrandNotice(symbol: "iphone", title: "Your iPhone runs your alarms",
+                                 message: "Add, change or stop them in NOOP on your iPhone. This list updates when the iPhone syncs, and this Mac stays silent.")
+                }
                 ForEach(alarms.warnings(battery: live.battery?.percent, connected: live.connected), id: \.self) { w in
                     StrandNotice(symbol: "exclamationmark.triangle.fill", title: "Before you sleep", message: w, tint: StrandPalette.statusWarning)
                 }
                 HStack {
                     Text("Your alarms").font(.system(size: 20, weight: .semibold, design: .rounded)).foregroundStyle(StrandPalette.textPrimary)
                     Spacer()
-                    Button { editing = Self.newAlarm } label: { Label("Add alarm", systemImage: "plus") }
-                        .buttonStyle(.strandPrimary)
+                    if !onPhone {
+                        Button { editing = Self.newAlarm } label: { Label("Add alarm", systemImage: "plus") }
+                            .buttonStyle(.strandPrimary)
+                    }
                 }
                 .padding(.top, 8)
                 if alarms.alarms.isEmpty {
@@ -36,7 +42,7 @@ struct AlarmsContent: View {
                     ForEach(Self.listed(alarms.alarms)) { a in row(a) }
                 }
                 AlarmHistorySection(alarms: alarms)
-                howItRings
+                if !onPhone { howItRings }
             }
         }
         .sheet(item: $editing) { a in
@@ -46,12 +52,10 @@ struct AlarmsContent: View {
         }
     }
 
-    /// Each repeating alarm followed by the one-day override replacing its next occurrence.
-    static func listed(_ all: [AlarmSpec]) -> [AlarmSpec] {
-        let ids = Set(all.map(\.id))
-        return all.filter { !$0.isOverride }.flatMap { a in [a] + all.filter { $0.replaces == a.id } }
-            + all.filter { $0.isOverride && !ids.contains($0.replaces ?? "") }
-    }
+    static func listed(_ all: [AlarmSpec]) -> [AlarmSpec] { AlarmsTextFormat.listed(all) }
+
+    /// The iPhone holds the strap link and runs the alarms: this Mac only shows them.
+    private var onPhone: Bool { !alarms.onDuty() }
 
     private static var newAlarm: AlarmSpec {
         AlarmSpec(hour: 7, minute: 0, weekdays: [2, 3, 4, 5, 6], mode: .smart(windowMin: AlarmSpec.defaultWindowMin))
@@ -89,7 +93,7 @@ struct AlarmsContent: View {
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("No alarm on").font(.system(size: 22, weight: .bold, design: .rounded)).foregroundStyle(StrandPalette.textPrimary)
-                        Text(alarms.alarms.isEmpty ? "Add one below to wake up on your strap." : "Switch an alarm on below.")
+                        Text(onPhone ? "Set one in NOOP on your iPhone." : alarms.alarms.isEmpty ? "Add one below to wake up on your strap." : "Switch an alarm on below.")
                             .font(.system(size: 13, design: .rounded)).foregroundStyle(StrandPalette.textSecondary)
                     }
                 }
@@ -118,7 +122,7 @@ struct AlarmsContent: View {
             } else if let n = alarms.next {
                 // Already up before the alarm: skip just this occurrence; the schedule stays as it is.
                 TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                    if alarms.canSkipNext(at: ctx.date) {
+                    if !onPhone, alarms.canSkipNext(at: ctx.date) {
                         HStack(spacing: 10) {
                             Text("Already up? Skip the \(n.deadline.formatted(date: .omitted, time: .shortened)) alarm. "
                                  + "Your next alarms stay on.")
@@ -139,6 +143,7 @@ struct AlarmsContent: View {
     /// Where the next ring will come from, as far as NOOP has verified.
     private func delivery(_ n: AlarmOccurrence) -> some View {
         let (symbol, text, tint): (String, String, Color) = {
+            if onPhone { return ("iphone", "Rings from your iPhone and strap", StrandPalette.accent) }
             switch alarms.states[n.alarmId] {
             case .confirmedOnDevice: return ("checkmark.circle.fill", "Stored on your strap — it rings by itself, plus a Mac notification", StrandPalette.statusPositive)
             case .pendingSync: return ("arrow.triangle.2.circlepath", "Sending to your strap…", StrandPalette.accent)
@@ -167,7 +172,7 @@ struct AlarmsContent: View {
 
     private func row(_ a: AlarmSpec) -> some View {
         let isNext = alarms.next?.alarmId == a.id
-        return Button { editing = a } label: {
+        return Button { if !onPhone { editing = a } } label: {
             HStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(String(format: "%02d:%02d", a.hour, a.minute))
@@ -184,13 +189,13 @@ struct AlarmsContent: View {
                 }
                 Spacer()
                 Toggle("", isOn: Binding(get: { a.enabled }, set: { on in var b = a; b.enabled = on; alarms.save(b) }))
-                    .toggleStyle(.switch).labelsHidden()
+                    .toggleStyle(.switch).labelsHidden().disabled(onPhone)
                     .accessibilityLabel("Alarm \(String(format: "%02d:%02d", a.hour, a.minute)) on")
-                Menu {
+                if !onPhone { Menu {
                     Button("Edit…") { editing = a }
                     Button("Delete", role: .destructive) { alarms.delete(a.id) }
                 } label: { Image(systemName: "ellipsis.circle").font(.system(size: 16)) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize() }
             }
             .padding(.horizontal, NoopMetrics.cardPadding).padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -198,7 +203,7 @@ struct AlarmsContent: View {
             .strandSurface()
         }
         .buttonStyle(.plain)
-        .help("Edit alarm")
+        .help(onPhone ? "Change it on your iPhone" : "Edit alarm")
     }
 
     private func rowDays(_ a: AlarmSpec) -> String {
@@ -210,11 +215,7 @@ struct AlarmsContent: View {
         return Self.daysText(a.weekdays)
     }
 
-    /// "Tue 16 Dec" for an override's day.
-    static func dayText(_ day: DateComponents?) -> String {
-        guard let day, let d = Calendar.current.date(from: day) else { return "once" }
-        return d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
-    }
+    static func dayText(_ day: DateComponents?) -> String { AlarmsTextFormat.day(day) }
 
     private var emptyCard: some View {
         NoopCard {
@@ -244,14 +245,7 @@ struct AlarmsContent: View {
     }
 
     static func modeText(_ m: AlarmSpec.Mode) -> String { AlarmsTextFormat.mode(m) }
-    static func daysText(_ d: Set<Int>) -> String {
-        if d.isEmpty { return "Once" }
-        if d == [2, 3, 4, 5, 6] { return "Weekdays" }
-        if d == [1, 7] { return "Weekends" }
-        if d.count == 7 { return "Every day" }
-        let names = Calendar.current.shortWeekdaySymbols
-        return d.sorted().map { names[$0 - 1] }.joined(separator: " ")
-    }
+    static func daysText(_ d: Set<Int>) -> String { AlarmsTextFormat.days(d) }
 }
 
 struct AlarmEditor: View {

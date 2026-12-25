@@ -4,3 +4,5 @@
 DEVELOPMENT_TEAM = ABCDE12345
 CODE_SIGN_STYLE = Automatic
 CODE_SIGN_IDENTITY = Apple Development
+// iPhone app ID. It must be unique across Apple accounts, so change the ending to something of your own.
+NOOP_PHONE_BUNDLE_ID = com.noopapp.noop.phone.change-me

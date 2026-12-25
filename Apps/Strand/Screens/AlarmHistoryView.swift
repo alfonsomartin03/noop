@@ -146,7 +146,7 @@ struct AlarmOccurrenceDetail: View {
             if let b = summary.baselineSource { fact("Baseline", b) }
             if let p = summary.policyVersion { fact("Policy", p) }
             if let v = summary.vibrationReportedAt { fact("Strap reported", "vibration at \(v.formatted(date: .omitted, time: .standard))") }
-            if let n = summary.notificationOutcome { fact("Mac notification", n) }
+            if let n = summary.notificationOutcome { fact("Notification", n) }
             if let d = summary.deliveryNote { fact("Delivery", d) }
             if summary.followUpBuzzes > 0 { fact("Follow-up", "\(summary.followUpBuzzes) extra buzz\(summary.followUpBuzzes == 1 ? "" : "es") (not dismissed yet)") }
             if let n = summary.liveSamples { fact("Live heart rate", "\(n) readings in the last 5 min of the window") }

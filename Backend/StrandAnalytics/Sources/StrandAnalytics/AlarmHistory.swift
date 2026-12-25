@@ -35,7 +35,7 @@ public struct AlarmOccurrenceSummary: Equatable, Sendable, Identifiable {
         public var label: String {
             switch self {
             case .scheduled: return "Scheduled"
-            case .ringingOnMac: return "Rang on this Mac"
+            case .ringingOnMac: return "Rang without the strap"
             case .buzzRequested: return "Buzz requested"
             case .strapReportedVibration: return "Strap reported vibration"
             case .strapAlarmRang: return "Strap alarm rang"

@@ -20,7 +20,7 @@ Primary navigation is a floating pill with Today, Recovery, Sleep and Strain (‚å
 
 For a plain-language overview of completed work, hardware evidence, and open research, see [project progress](docs/PROJECT_PROGRESS.md).
 
-GitHub releases include a Mac disk image. The repository also builds an iPhone companion that collects from the strap in the foreground, transfers data to a paired Mac over the local network, and shows daily summaries scored on the Mac.
+GitHub releases include a Mac disk image. The repository also builds an iPhone companion. It holds the strap link, runs the alarms, transfers data to a paired Mac over the local network, and shows the daily summaries scored on the Mac in five tabs: Today, Recovery, Sleep, Strain and History.
 
 ## Build and run
 

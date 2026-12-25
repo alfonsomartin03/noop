@@ -197,7 +197,15 @@ struct MenuBarContent: View {
     // MARK: Actions
 
     // Shortcuts: open the main window, connect/disconnect, quit.
-    private var actions: some View {
+    @ViewBuilder private var actions: some View {
+        if model.sync.companionMode {
+            Text("Your iPhone controls the strap").font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
+        } else {
+            strapActions
+        }
+    }
+
+    private var strapActions: some View {
         VStack(spacing: 8) {
             if live.bonded {
                 // The menu holds its own stream ownership; an alarm window or the live sheet may hold the stream too.

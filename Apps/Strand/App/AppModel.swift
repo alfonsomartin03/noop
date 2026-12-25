@@ -3,6 +3,7 @@ import AppKit
 import os
 import Combine
 import WhoopProtocol
+import StrandSync
 import WhoopStore
 import StrandAnalytics
 
@@ -87,6 +88,8 @@ final class AppModel: ObservableObject {
         if BatteryMonitor.isEnabled(BatteryMonitor.lowEnabledKey) || BatteryMonitor.isEnabled(BatteryMonitor.fullEnabledKey) {
             BatteryMonitor.requestAuthorization()
         }
+        // In companion mode the iPhone holds the strap link, so it runs the alarms and this Mac only shows them.
+        alarms.onDuty = { !CompanionMode.isOn }
         alarms.attach(live: live, ble: ble)
         // Sleeping-HR baseline for smart wake, with provenance: NOOP's own most recent nightly resting HR, else an
         // imported one (labelled as such). Its age is checked by the policy.
@@ -129,7 +132,15 @@ final class AppModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.alarms.syncDeviceAlarm() }.store(in: &hrCancellables)
 
-        sync.applyCompanionMode = { [weak self] on in self?.ble.setCompanionMode(on) }
+        sync.applyCompanionMode = { [weak self] on in self?.ble.setCompanionMode(on); self?.alarms.dutyChanged() }
+        sync.onAlarmHistory = { [weak self] in self?.alarms.loadHistory() }
+        sync.takeAlarms = { [weak self] share in
+            guard let self, CompanionMode.isOn else { return AlarmShareReply(companion: false, alarms: [], ownsStrapSlot: false) }
+            // Read before mirroring: what this Mac had is what a new phone takes over.
+            let reply = AlarmShareReply(companion: true, alarms: self.alarms.alarms, ownsStrapSlot: self.alarms.ownsStrapSlot)
+            if share.adopted { self.alarms.mirror(share.alarms, ownsStrapSlot: share.ownsStrapSlot) }
+            return reply
+        }
         // The wearer (or this Mac) changed time zone. Both are watched: when the iPhone reported the move first, the
         // timeline doesn't change again as this Mac follows, but the Mac's alarms still have to.
         Publishers.Merge(NotificationCenter.default.publisher(for: ZoneTimeline.didChange, object: ZoneTimeline.shared),

@@ -2,10 +2,10 @@ import Foundation
 import Combine
 import WhoopStore
 
-/// The iPhone's strap collector (#78): the same BLEManager, Collector and Backfiller as the Mac (persist before ack,
-/// undecoded history kept), writing into this phone's store, which is also the sync outbox. Foreground only: when iOS
-/// suspends the app the link drops, and nothing was acknowledged that was not saved. Bluetooth starts only after the
-/// user taps "Collect from strap".
+/// The iPhone's strap link (#78): the same BLEManager, Collector and Backfiller as the Mac (persist before ack,
+/// undecoded history kept), writing into this phone's store, which is also the sync outbox. It is the only device talking
+/// to the strap, so alarms and strap settings go through it. The link stays up in the background; if iOS ends the app,
+/// nothing was acknowledged that was not saved. Bluetooth starts only after the user connects the strap here.
 @MainActor
 final class PhoneCollector: ObservableObject {
     let live = LiveState()
@@ -39,9 +39,11 @@ final class PhoneCollector: ObservableObject {
     }
 
     var statusLine: String {
-        guard active else { return "Not collecting" }
+        guard active else { return "Not connected to this iPhone" }
         // Status only: the phone shows no live heart rate or other raw readings (owner rule, 2026-11-27).
         if live.historyBusy { return "Downloading from your strap…" }
+        if live.bluetoothDeniedBySystem { return "Bluetooth isn't allowed for NOOP" }
+        if live.pairingStale { return "Pairing needs a reset" }
         if live.connected {
             var parts = ["Connected"]
             if let b = live.batteryPct { parts.append("battery \(Int(b.rounded()))%") }
