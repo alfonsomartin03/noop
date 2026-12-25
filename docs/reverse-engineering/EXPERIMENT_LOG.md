@@ -118,8 +118,8 @@ fw 50.43.1.0. FAILURE most likely means slot 0 is empty (HYPOTHESIS). No side ef
 ## Sleep-session classifier on real data (2026-11-02 13:04)
 
 After the new classifier re-scored the stored history: Oct 22 – Nov 2 = 12 primary sessions (one per night), no naps,
-no interrupted nights, all at the habitual time. Nov 1 is 12 h 11 min (00:01–11:12 across the DST fall-back; HR at
-sleeping level until ~11:10) — plausible lie-in, unconfirmed. No reference comparison possible: the WHOOP export ends
+no interrupted nights, all at the habitual time. The night across the DST fall-back is unusually long (HR stays at
+sleeping level to its end) — plausible, unconfirmed. No reference comparison possible: the WHOOP export ends
 Oct 21 and NOOP's computed sleep starts Oct 22.
 
 ## H02–H06 — approved alarm tests, slot 0 (2026-11-02 13:07–13:12)
