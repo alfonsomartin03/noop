@@ -1,6 +1,8 @@
 import SwiftUI
 #if canImport(AppKit)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
 #endif
 
 // MARK: - Strand Motion (§9.6)
@@ -11,10 +13,12 @@ import AppKit
 // Animation presets in one place: smooth physiological easing, no bouncy springs.
 public enum StrandMotion {
 
-    /// True when the user asked macOS to reduce motion. Continuous/looping effects check this.
+    /// True when the user asked the system to reduce motion. Continuous/looping effects check this.
     public static var reduceMotion: Bool {
         #if canImport(AppKit)
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        #elseif canImport(UIKit)
+        UIAccessibility.isReduceMotionEnabled
         #else
         false
         #endif

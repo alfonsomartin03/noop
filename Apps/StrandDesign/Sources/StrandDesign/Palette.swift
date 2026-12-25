@@ -175,6 +175,11 @@ public enum StrandPalette {
         return Color(nsColor: NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? base : dark
         })
+        #elseif canImport(UIKit)
+        let c = color.rgbaComponents
+        let base = UIColor(red: c.r, green: c.g, blue: c.b, alpha: c.a)
+        let dark = UIColor(red: c.r * amount, green: c.g * amount, blue: c.b * amount, alpha: c.a)
+        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? base : dark })
         #else
         return color
         #endif

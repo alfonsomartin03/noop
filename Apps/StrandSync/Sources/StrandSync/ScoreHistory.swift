@@ -8,19 +8,25 @@ import WhoopStore
 /// time zone, so travel or a DST change cannot move a score to another day. Calendar arithmetic is done on noon of
 /// each day, so a 23- or 25-hour day can never skip or repeat a date.
 public enum ScoreHistory {
-    static func formatter(_ calendar: Calendar) -> DateFormatter {
-        let f = DateFormatter()
-        f.calendar = calendar; f.timeZone = calendar.timeZone
-        f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
-        return f
-    }
-
-    /// Noon of `day` in `calendar`'s zone (nil for a malformed day).
+    /// Noon of `day` in `calendar`'s zone (nil for a malformed day). Plain integers, not a `DateFormatter`: screens ask
+    /// for hundreds of days per redraw and building a formatter each time was the slowest part of drawing them.
     public static func noon(_ day: String, calendar: Calendar = .current) -> Date? {
-        formatter(calendar).date(from: day).flatMap { calendar.date(bySettingHour: 12, minute: 0, second: 0, of: $0) }
+        let parts = day.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+              let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]),
+              let date = calendar.date(from: DateComponents(year: y, month: m, day: d, hour: 12)),
+              Self.day(date, calendar: calendar) == day else { return nil }   // "2026-02-30" rolls over: not a day
+        return date
     }
 
-    public static func day(_ date: Date, calendar: Calendar = .current) -> String { formatter(calendar).string(from: date) }
+    public static func day(_ date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        func pad(_ n: Int?, _ width: Int) -> String {
+            let t = String(n ?? 0)
+            return String(repeating: "0", count: max(0, width - t.count)) + t
+        }
+        return "\(pad(c.year, 4))-\(pad(c.month, 2))-\(pad(c.day, 2))"
+    }
 
     /// `day` moved by `delta` calendar days.
     public static func shift(_ day: String, by delta: Int, calendar: Calendar = .current) -> String? {
