@@ -246,8 +246,6 @@ public final class BLEManager: NSObject, ObservableObject {
         self.collector = nil
         super.init()
         state.lastSyncedAt = UserDefaults.standard.object(forKey: "lastSyncedAt") as? Double
-        // Restore identifier + background-capable central (foundation for M3 state restoration).
-        // Strand (macOS desktop): no state-restoration identifier (iOS background feature).
         state.bluetoothChoice = BluetoothChoice.stored()
         if LaunchMode.bluetoothEnabled {
             if BluetoothChoice.shouldStartBluetooth(stored: state.bluetoothChoice, authorization: CBCentralManager.authorization) {
@@ -301,6 +299,68 @@ public final class BLEManager: NSObject, ObservableObject {
         router.onLog = { [weak self] in self?.log($0) }
     }
 
+    /// Everything a connection held is over: collected data is flushed and nothing in flight is assumed delivered.
+    private func linkEnded() {
+        Task { @MainActor in await collector?.flush() }
+        ops(flush: true) { $0.linkDown(at: $1) }
+        state.connected = false
+        state.bonded = false
+        state.resetTelemetry()
+        endWhoop5History("disconnected")
+        strapFrameTotal = 0
+        lastRealtimeSecond = nil
+        endRealtimeEvidenceSession()
+        lastRealtimeAt = nil
+        packInfoRequests.removeAll()
+        lastPushedSocAt = nil
+        pendingChargingEvents.clear()
+        onLinkDropped?()
+        clockRequestSentAt.removeAll()
+        heartRateCharacteristic = nil
+        helloWatchdog?.cancel()
+        reassembler.reset()
+        whoop5Chars = []
+        whoop5SetupAttempts = 0
+        whoop5RetryPending = false
+        whoop5ExhaustedLogged = false
+        whoop5ProbeSent = false
+        whoop5AutoPullDone = false
+        whoop5Reassemblers.removeAll()
+        rxFragmentCount = 0
+        whoop5SkippedLogged.removeAll()
+        cmdCharacteristic = nil
+        self.peripheral = nil
+        didBond = false
+        clockRequested = false
+        connectHandshakeDone = false
+        // Reset backfill state so the next connect starts a fresh offload.
+        backfillStarted = false
+        backfilling = false
+        backfillTimeout?.cancel()
+        backfillTimeout = nil
+        backfillFrameQueue.removeAll()
+        backfillDraining = false
+        uploadTimer?.cancel()
+        uploadTimer = nil
+        backfillTimer?.cancel()
+        backfillTimer = nil
+        keepAliveTimer?.cancel()
+        keepAliveTimer = nil
+        Task { @MainActor in await collector?.flushStandardHR() }   // persist any buffered 0x2A37 HR
+    }
+
+    /// Stop using Bluetooth. The delegate goes first, so no `didDisconnect` follows: end the link here.
+    private func dropCentral() {
+        disconnect()
+        reconnectTimer?.cancel()
+        reconnectTimer = nil
+        state.nextReconnectAt = nil
+        central?.delegate = nil
+        central = nil
+        restoredPeripheral = nil
+        linkEnded()
+    }
+
     // MARK: Bluetooth access
 
     /// Mac companion mode (#78): on = disconnect and drop the central, so nothing talks to the strap; off = start
@@ -308,12 +368,7 @@ public final class BLEManager: NSObject, ObservableObject {
     public func setCompanionMode(_ on: Bool) {
         CompanionMode.set(on)
         if on {
-            disconnect()
-            reconnectTimer?.cancel()
-            reconnectTimer = nil
-            state.nextReconnectAt = nil
-            central?.delegate = nil
-            central = nil
+            dropCentral()
             log("Companion mode: this Mac no longer talks to the strap; the iPhone collects")
         } else if LaunchMode.bluetoothEnabled,
                   BluetoothChoice.shouldStartBluetooth(stored: state.bluetoothChoice, authorization: CBCentralManager.authorization) {
@@ -326,7 +381,13 @@ public final class BLEManager: NSObject, ObservableObject {
     /// Create the central (raises the system prompt if macOS has not asked yet) and the reconnect watchdog.
     private func startCentral() {
         guard central == nil, !CompanionMode.isOn else { return }
+        #if os(iOS)
+        // iOS suspends the app: with this identifier and the `bluetooth-central` mode it relaunches NOOP for the strap.
+        central = CBCentralManager(delegate: self, queue: .main,
+                                   options: [CBCentralManagerOptionRestoreIdentifierKey: "com.noopapp.noop.strap"])
+        #else
         central = CBCentralManager(delegate: self, queue: .main)
+        #endif
         startReconnectTimer()
     }
 
@@ -340,12 +401,7 @@ public final class BLEManager: NSObject, ObservableObject {
             if LaunchMode.bluetoothEnabled { startCentral() }
             connect()
         } else {
-            disconnect()
-            reconnectTimer?.cancel()
-            reconnectTimer = nil
-            state.nextReconnectAt = nil
-            central?.delegate = nil
-            central = nil
+            dropCentral()
             log("Bluetooth turned off in NOOP; remembered across launches")
         }
     }
@@ -378,6 +434,9 @@ public final class BLEManager: NSObject, ObservableObject {
         guard !state.connected, !intentionalDisconnect else { state.nextReconnectAt = nil; return }
         state.nextReconnectAt = next
         guard let central, central.state == .poweredOn else { return }
+        #if os(iOS)
+        if peripheral?.state == .connecting { return }   // iOS completes this whenever the strap is back, even suspended
+        #endif
         log("Strap link lost — periodic reconnect attempt")
         scanFallbackWork?.cancel()
         central.stopScan()
@@ -407,6 +466,14 @@ public final class BLEManager: NSObject, ObservableObject {
             adopt(p)
             return
         }
+        #if os(iOS)
+        // The strap paired before: this request works while iOS suspends the app, unlike the scan by name below.
+        if let id = UserDefaults.standard.string(forKey: BLEManager.pairedStrapKey).flatMap(UUID.init(uuidString:)),
+           let p = central.retrievePeripherals(withIdentifiers: [id]).first {
+            adopt(p)
+            return
+        }
+        #endif
         unfilteredScan = false
         unfilteredSeen = 0
         log("Scanning for WHOOP 4.0 (6108…) and 5.0 (fd4b…) services…")
@@ -434,6 +501,14 @@ public final class BLEManager: NSObject, ObservableObject {
                                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
     }
 
+    /// The strap this device last paired with (iPhone only uses it, see `connect`).
+    private static let pairedStrapKey = "noop.pairedStrap"
+    private func rememberStrap() {
+        #if os(iOS)
+        UserDefaults.standard.set(peripheral?.identifier.uuidString, forKey: BLEManager.pairedStrapKey)
+        #endif
+    }
+
     /// Take ownership of a peripheral and start the connection.
     private func adopt(_ p: CBPeripheral) {
         scanFallbackWork?.cancel()
@@ -450,6 +525,7 @@ public final class BLEManager: NSObject, ObservableObject {
     public func restartPairing() {
         stalePairingFailures = 0
         state.pairingStale = false
+        UserDefaults.standard.removeObject(forKey: BLEManager.pairedStrapKey)   // look for any strap again
         restoredPeripheral = nil
         if let p = peripheral { central?.cancelPeripheralConnection(p) }
         peripheral = nil
@@ -1717,9 +1793,8 @@ extension BLEManager: CBCentralManagerDelegate {
             if p.state != .connected {
                 central.connect(p, options: nil)
             } else {
-                p.discoverServices([
-                    BLEManager.customService, BLEManager.heartRateService, BLEManager.batteryService,
-                ])
+                p.discoverServices(nil)
+                restoredPeripheral = nil
             }
         } else {
             connect()
@@ -1759,59 +1834,23 @@ extension BLEManager: CBCentralManagerDelegate {
     public func centralManager(_ central: CBCentralManager,
                                didDisconnectPeripheral peripheral: CBPeripheral,
                                error: Error?) {
-        Task { @MainActor in await collector?.flush() }
-        ops(flush: true) { $0.linkDown(at: $1) }
-        state.connected = false
-        state.bonded = false
-        state.resetTelemetry()
-        endWhoop5History("disconnected")
-        strapFrameTotal = 0
-        lastRealtimeSecond = nil
-        endRealtimeEvidenceSession()
-        lastRealtimeAt = nil
-        packInfoRequests.removeAll()
-        lastPushedSocAt = nil
-        pendingChargingEvents.clear()
-        onLinkDropped?()
-        clockRequestSentAt.removeAll()
-        heartRateCharacteristic = nil
-        helloWatchdog?.cancel()
-        reassembler.reset()
-        whoop5Chars = []
-        whoop5SetupAttempts = 0
-        whoop5RetryPending = false
-        whoop5ExhaustedLogged = false
-        whoop5ProbeSent = false
-        whoop5AutoPullDone = false
-        whoop5Reassemblers.removeAll()
-        rxFragmentCount = 0
-        whoop5SkippedLogged.removeAll()
-        cmdCharacteristic = nil
-        self.peripheral = nil
-        didBond = false
-        clockRequested = false
-        connectHandshakeDone = false
-        // Reset backfill state so the next connect starts a fresh offload.
-        backfillStarted = false
-        backfilling = false
-        backfillTimeout?.cancel()
-        backfillTimeout = nil
-        backfillFrameQueue.removeAll()
-        backfillDraining = false
-        uploadTimer?.cancel()
-        uploadTimer = nil
-        backfillTimer?.cancel()
-        backfillTimer = nil
-        keepAliveTimer?.cancel()
-        keepAliveTimer = nil
-        Task { @MainActor in await collector?.flushStandardHR() }   // persist any buffered 0x2A37 HR
+        linkEnded()
         if !intentionalDisconnect {
             log("Disconnected: \(describe(error)); rescanning in 3s, then retrying every 15 min while the app is open")
+            #if os(iOS)
+            if (error as NSError?).map({ $0.domain == CBErrorDomain && $0.code == CBError.peerRemovedPairingInformation.rawValue }) ?? false {
+                state.pairingStale = true   // asking again can't fix it; the wearer forgets the strap and pairs again
+                return
+            }
+            // A scan needs the app awake; an open connection request doesn't expire and wakes it when the strap returns.
+            adopt(peripheral)
+            #else
             if reconnectTimer != nil { startReconnectTimer() }   // first periodic attempt 15 min after the loss
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 guard let self, !self.intentionalDisconnect, self.peripheral == nil else { return }
                 self.connect()
             }
+            #endif
         } else {
             log("Disconnected (intentional)")
         }
@@ -1857,26 +1896,12 @@ extension BLEManager: CBCentralManagerDelegate {
         self.peripheral = p
         self.restoredPeripheral = p
         p.delegate = self
-        // Collection only runs post-bond, so a restored link was already bonded;
-        // seed those flags now. `didWriteValueFor` won't re-fire on its own.
-        state.bonded = true
-        didBond = true
-        // clockRef is nil in the fresh process after restore, so we must re-request it.
-        // Reset the flag so the post-restore didWriteValueFor issues exactly one getClock.
-        clockRequested = false
+        // No connection state survives in a fresh process: the normal discovery and handshake run again.
         // Ensure the store is ready before restored BLE data arrives (idempotent; no-op if already built).
         Task { @MainActor in await bootstrapStore() }
-        if p.state == .connected {
-            state.connected = true
-            log("Restored CONNECTED peripheral — re-discovering services")
-            p.discoverServices([
-                BLEManager.customService, BLEManager.heartRateService, BLEManager.batteryService,
-            ])
-        } else {
-            state.connected = false
-            log("Restored DISCONNECTED peripheral — reconnect on poweredOn")
-            if central.state == .poweredOn { central.connect(p, options: nil) }
-        }
+        state.connected = p.state == .connected
+        if state.connected { state.beginConnection() }
+        log("Restored \(state.connected ? "connected" : "disconnected") strap — continuing when Bluetooth is ready")
     }
 }
 
@@ -2036,6 +2061,7 @@ extension BLEManager: CBPeripheralDelegate {
     private func markWhoop5Hello() {
         guard !didBond else { return }
         didBond = true
+        rememberStrap()
         state.bonded = true
         log("WHOOP 5.0: CLIENT_HELLO accepted by the link (this proves the write completed, not that the strap understood it)")
         // The notify subscriptions may have been requested BEFORE the bond finished and failed with an
@@ -2096,6 +2122,7 @@ extension BLEManager: CBPeripheralDelegate {
         if !didBond {
             didBond = true
             state.bonded = true
+            rememberStrap()
             log("BONDED (confirmed write acknowledged) — custom channels should now flow")
         }
         // Run the connect handshake EXACTLY ONCE per connection. didWriteValueFor re-fires on EVERY

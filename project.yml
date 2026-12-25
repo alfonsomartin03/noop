@@ -84,6 +84,9 @@ targets:
       # Shared with the Mac (#78): the same strap link, decoding and persist-before-ack collection.
       - path: Apps/Strand/BLE
       - path: Apps/Strand/Collect
+      # The iPhone holds the strap link, so it runs the alarms and battery alerts.
+      - path: Apps/Strand/Alarm
+      - path: Apps/Strand/Device/BatteryMonitor.swift
     info:
       path: Apps/StrandPhone/Info.plist
       properties:
@@ -94,11 +97,14 @@ targets:
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSBluetoothAlwaysUsageDescription: "NOOP connects directly to your WHOOP strap over Bluetooth to download its data, which it keeps on this iPhone only until your Mac has it."
+        # Keeps the strap link in the background: alarms, repeats and double taps depend on it.
+        UIBackgroundModes: [bluetooth-central]
+        NSBluetoothAlwaysUsageDescription: "NOOP connects directly to your WHOOP strap over Bluetooth to download its data, ring your alarms and change its settings. Data stays on this iPhone only until your Mac has it."
         NSLocalNetworkUsageDescription: "NOOP sends your strap data to your own Mac on this network and gets your scores back. Nothing goes to the internet."
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.noopapp.noop.phone
+        # Apple registers an ID to one team only: set your own NOOP_PHONE_BUNDLE_ID in Local.xcconfig.
+        PRODUCT_BUNDLE_IDENTIFIER: "$(NOOP_PHONE_BUNDLE_ID:default=com.noopapp.noop.phone)"
         PRODUCT_NAME: NOOP
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: NO

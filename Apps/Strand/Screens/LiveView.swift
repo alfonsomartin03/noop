@@ -19,7 +19,10 @@ struct LiveView: View {
     var body: some View {
         ScreenScaffold(title: "Live", subtitle: connectionLine) {
             VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
-                if !live.connected { connectNotice }
+                if model.sync.companionMode {
+                    StrandNotice(symbol: "iphone", title: "Your iPhone controls the strap",
+                                 message: "This Mac isn't connected to it. Battery, history download and heart-rate broadcast are in NOOP on your iPhone.")
+                } else if !live.connected { connectNotice }
                 HStack(alignment: .top, spacing: NoopMetrics.gap) {
                     heartRateWidget.frame(maxWidth: .infinity, maxHeight: .infinity)
                     StrandWidget("Battery", symbol: BatteryPresentation(live: live).symbol, tint: BatteryPresentation(live: live).tint, size: .large) {
@@ -32,7 +35,7 @@ struct LiveView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .fixedSize(horizontal: false, vertical: true)   // both cards take the taller one's height
-                detailsSection
+                if !model.sync.companionMode { detailsSection }
             }
         }
         // The heavy realtime stream runs only while this screen is visible, to save strap battery.

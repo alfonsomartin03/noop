@@ -47,6 +47,8 @@ struct SettingsView: View {
     /// A section to scroll to on arrival (e.g. `zone-editor` from Strain's zone card).
     var anchor: String? = nil
 
+    @AppStorage(CompanionMode.key) private var companionMode = false
+
     /// Settings read best as one calm column; wider windows leave the rest as margin.
     static let columnWidth: CGFloat = 780
 
@@ -56,10 +58,16 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 32) {
                 switch page {
                 case .strap:
-                    PairingResetNotice()
-                    strapHero.id("strap")
-                    connectionSection
-                    batteryAlertsSection
+                    if companionMode {
+                        StrandNotice(symbol: "iphone", title: "Your iPhone controls the strap",
+                                     message: "Connection, battery alerts, alarms and heart-rate broadcast are in NOOP on your iPhone. To control the strap from this Mac again, turn off companion mode in Sync & data and pair the strap with this Mac.")
+                            .id("strap")
+                    } else {
+                        PairingResetNotice()
+                        strapHero.id("strap")
+                        connectionSection
+                        batteryAlertsSection
+                    }
                 case .profile:
                     ProfileCard(profile: profile)
                 case .syncData:
@@ -409,8 +417,8 @@ private struct IPhoneSyncSection: View {
             SettingsDivider()
             SettingsRow(title: "Let the iPhone collect (companion mode)",
                         detail: sync.companionMode
-                            ? "This Mac no longer talks to the strap: no scanning, reconnects, clock or alarm commands. Strap alarms can't be set from here. Turn off to collect on this Mac again (the strap must be re-paired to it)."
-                            : "Turn on before pairing the strap with your iPhone. History and scores stay on this Mac.",
+                            ? "This Mac no longer talks to the strap: your iPhone connects to it, runs the alarms and controls heart-rate broadcast. Turn off to collect on this Mac again (the strap must be re-paired to it)."
+                            : "Turn on before pairing the strap with your iPhone. It takes over your alarms and the strap's settings; history and scores stay on this Mac.",
                         detailTone: sync.companionMode ? StrandPalette.statusWarningInk : nil) {
                 Toggle("", isOn: Binding(get: { sync.companionMode }, set: { sync.setCompanionMode($0) }))
                     .labelsHidden().toggleStyle(.switch)

@@ -54,7 +54,7 @@ STRAND_SNAPSHOT_DIR=/tmp/noop-snapshots swift test --package-path Apps/StrandDes
 
 ## iPhone companion
 
-`StrandPhone` is an iOS 17 app target (bundle `com.noopapp.noop.phone`). It pairs with the Mac (Mac: Settings ▸ Sync & data ▸ iPhone sync ▸ Receive from iPhone, then Pair iPhone; phone: enter the Mac's address and tap Pair with Mac, then confirm the same code on both), sends its outbox and shows the scores the Mac returns. It collects from the strap only after you tap Collect (turn on companion mode on the Mac first and pair the strap with the iPhone), in the foreground.
+`StrandPhone` is an iOS 17 app target (bundle `com.noopapp.noop.phone`). It pairs with the Mac (Mac: Settings ▸ Sync & data ▸ iPhone sync ▸ Receive from iPhone, then Pair iPhone; phone: enter the Mac's address and tap Pair with Mac, then confirm the same code on both), sends its outbox and shows the scores the Mac returns. It uses the strap only after you tap Strap ▸ Connect strap (turn on companion mode on the Mac first and pair the strap with the iPhone). From then on alarms, heart-rate broadcast and battery alerts are on the iPhone; it takes over the Mac's alarms at the first sync. The `bluetooth-central` background mode keeps the link while the app is not on screen. After an iPhone restart, or after swiping NOOP away in the app switcher, open it once.
 
 Simulator check without a second device: run the Debug Mac app on a database copy with `NOOP_FIXTURE_STORE=<copy> … -noop.fixture.syncPair YES` (receiver on, pairing auto-accepted), then in the simulator app enter `127.0.0.1` and pair.
 
@@ -63,7 +63,7 @@ xcodegen generate
 xcodebuild -project Strand.xcodeproj -scheme StrandPhone -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -derivedDataPath /tmp/noop-phone build
 ```
 
-On your iPhone with a free Apple ID: connect the phone, turn on Developer Mode (Settings ▸ Privacy & Security), open `Strand.xcodeproj`, pick the `StrandPhone` scheme and your phone, and Run. Signing uses the team in `Local.xcconfig`. Then trust the developer profile on the phone (Settings ▸ General ▸ VPN & Device Management). A free team's install expires after 7 days; run again from Xcode to renew.
+On your iPhone with a free Apple ID: connect the phone, turn on Developer Mode (Settings ▸ Privacy & Security), open `Strand.xcodeproj`, pick the `StrandPhone` scheme and your phone, and Run. Signing uses the team in `Local.xcconfig`. If Xcode says the bundle identifier is not available, set a unique `NOOP_PHONE_BUNDLE_ID` there and keep it: iOS treats another ID as a new app. Then trust the developer profile on the phone (Settings ▸ General ▸ VPN & Device Management). A free team's install expires after 7 days; run again from Xcode to renew.
 
 ## Fixture launch
 

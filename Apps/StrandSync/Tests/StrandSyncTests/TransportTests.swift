@@ -1,3 +1,4 @@
+import StrandAnalytics
 import XCTest
 import WhoopProtocol
 @testable import WhoopStore
@@ -451,5 +452,46 @@ final class TransportTests: XCTestCase {
         XCTAssertEqual(r.confirmed, [1])
         let counts = try await macStore.storageStats_rowCountsForTest()
         XCTAssertEqual(counts.hr, 8)
+    }
+
+    // MARK: alarms
+
+    private var share: AlarmShare {
+        AlarmShare(adopted: true, alarms: [AlarmSpec(id: "a", hour: 7, minute: 0, weekdays: [2, 3], mode: .smart(windowMin: 30))],
+                   ownsStrapSlot: true,
+                   history: [AlarmEventRow(id: 4, occurrenceId: "a@1", kind: "dismissal", recordedAt: 1.5, provenance: "host").forSharing()])
+    }
+
+    func testAlarmsGoUpAndTheMacsAnswerComesBack() async throws {
+        let mac = makeMac(), phone = makePhone(mac)
+        let reply = AlarmShareReply(companion: true, alarms: [], ownsStrapSlot: false)
+        var got: [AlarmShare] = []
+        mac.onAlarms = { [macStore] s in got.append(s); _ = try await macStore!.appendAlarmEvents(s.history); return reply }
+        try await pairBoth(mac, phone)
+        let first = try await phone.shareAlarms(share)
+        _ = try await phone.shareAlarms(share)
+        XCTAssertEqual(first, reply)
+        XCTAssertEqual(got, [share, share])
+        let rows = try await macStore.alarmEvents()
+        XCTAssertEqual(rows.count, 1, "history sent twice is stored once")
+    }
+
+    func testAnUnpairedPhoneCannotShareAlarms() async throws {
+        let mac = makeMac(), phone = makePhone(mac)
+        var asked = 0
+        mac.onAlarms = { _ in asked += 1; return AlarmShareReply(companion: true, alarms: [], ownsStrapSlot: false) }
+        try phoneTrust.pin(TrustedPeer(publicKey: macID.publicKey, name: "Mac", pairedAt: 0))   // only the phone trusts
+        do { _ = try await phone.shareAlarms(share); XCTFail("must be refused") } catch {}
+        XCTAssertEqual(asked, 0)
+    }
+
+    /// A Mac that can't take the message must not break uploads or scores on the next request.
+    func testARefusedShareLeavesUploadsWorking() async throws {
+        let mac = makeMac(), phone = makePhone(mac)             // no `onAlarms`
+        try await pairBoth(mac, phone)
+        do { _ = try await phone.shareAlarms(share); XCTFail("must be refused") } catch {}
+        try await collect(5)
+        let r = try await PhoneOutbox(store: phoneStore).sync(over: phone)
+        XCTAssertEqual(r.confirmed, [1])
     }
 }

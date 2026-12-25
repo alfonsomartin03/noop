@@ -1,113 +1,132 @@
+import StrandDesign
+import StrandSync
 import SwiftUI
 import WhoopStore
-import StrandSync
-import StrandDesign
 
-/// #80: every score the Mac has sent, browsable offline, as static daily summaries: an average per range (days without
-/// a value are left out, never counted as 0) and the list of days. No charts or raw readings (owner rule, 2026-11-27).
-struct PhoneHistoryView: View {
-    let scores: [DailySummary]
-    let open: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
+/// #80: every score the Mac has sent, browsable offline: averages for a range (days without a value are left out, never
+/// counted as 0) against the range before, then the days. No charts or raw readings (owner rule, 2026-11-27).
+struct PhoneHistoryPage: View {
+    @EnvironmentObject private var nav: PhoneNav
+    @EnvironmentObject private var board: PhoneScoreboard
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var dayWidth: CGFloat = 64
 
-    enum Range: String, CaseIterable, Hashable { case month = "1M", quarter = "3M", all = "All" }
+    enum Range: String, CaseIterable, Hashable { case month = "30 days", quarter = "90 days", all = "All" }
     @State private var range: Range = .month
 
-    private var newest: String { scores.map(\.day).max() ?? ScoreHistory.day(Date()) }
-    private var rangeDays: [String] {
-        switch range {
-        case .month: return ScoreHistory.lastDays(30, through: newest)
-        case .quarter: return ScoreHistory.lastDays(91, through: newest)
-        case .all:
-            guard let oldest = scores.map(\.day).min(), let o = ScoreHistory.noon(oldest), let n = ScoreHistory.noon(newest)
-            else { return [] }
-            let span = Calendar.current.dateComponents([.day], from: o, to: n).day ?? 0
-            return ScoreHistory.lastDays(span + 1, through: newest)
-        }
-    }
-
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    SegmentedPillControl(Range.allCases, selection: $range, title: "Range") { $0.rawValue }
-                        .frame(maxWidth: .infinity)
-                    let days = rangeDays
-                    trendCard("Recovery", symbol: "circle.dotted.circle", key: "recovery", days: days,
-                              tint: StrandPalette.recovery078) { "\(Int($0.rounded()))%" }
-                    trendCard("Sleep", symbol: "bed.double.fill", key: "totalSleepMin", days: days,
-                              tint: StrandPalette.sleepLight) { PhoneHomeView.hm($0) }
-                    trendCard("Strain", symbol: "flame.fill", key: "strain", days: days,
-                              tint: StrandPalette.scoreInk(StrandPalette.strain050)) { String(format: "%.1f", $0) }
-                    ForEach(ScoreHistory.months(scores.filter { days.contains($0.day) }), id: \.month) { m in
-                        monthSection(m.month, m.days)
+        let index = board.index
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                Text("History").font(.largeTitle.bold()).foregroundStyle(StrandPalette.textPrimary).accessibilityAddTraits(.isHeader)
+                if let newest = index.newest, let oldest = index.oldest {
+                    let count = days(oldest, newest)
+                    Picker("Range", selection: $range) { ForEach(Range.allCases, id: \.self) { Text($0.rawValue) } }
+                        .pickerStyle(.segmented)
+                    averages(index, count, newest)
+                    ForEach(ScoreHistory.months(Array(index.window(count, through: newest, calendar: PhoneDays.cal))), id: \.month) { m in
+                        month(m.month, m.days)
                     }
+                } else if board.loaded {
+                    PhoneNoScore(day: PhoneDays.today, hasAny: false)
                 }
-                .padding(16)
             }
-            .background(StrandPalette.surfaceBase.ignoresSafeArea())
-            .navigationTitle("History")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
+        }
+        .background(PhoneBackdrop(tint: StrandPalette.accent))
+    }
+
+    private func days(_ oldest: String, _ newest: String) -> Int {
+        switch range {
+        case .month: return 30
+        case .quarter: return 90
+        case .all:
+            let cal = PhoneDays.cal
+            guard let a = ScoreHistory.noon(oldest, calendar: cal), let b = ScoreHistory.noon(newest, calendar: cal) else { return 0 }
+            return (cal.dateComponents([.day], from: a, to: b).day ?? 0) + 1
         }
     }
 
-    private func trendCard(_ title: String, symbol: String, key: String, days: [String], tint: Color,
-                           format: @escaping (Double) -> String) -> some View {
-        let series = ScoreHistory.series(key, days: days, in: scores)
-        let avg = ScoreHistory.average(series)
-        return StrandWidget(title, symbol: symbol, tint: tint,
-                            trailing: avg.map { "\($0.daysWithValue) of \($0.daysAsked) days" }) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(avg.map { format($0.value) } ?? "—")
-                    .font(.system(size: 30, weight: .bold).monospacedDigit())
-                    .foregroundStyle(avg == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
-                Text("average").font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
-                Spacer(minLength: 0)
+    private func averages(_ index: ScoreIndex, _ count: Int, _ newest: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PhoneCardHeader(title: "Your average", symbol: "equal.circle.fill", tint: StrandPalette.accent,
+                            trailing: range == .all ? nil : "vs the \(count) days before")
+            let layout = typeSize.phoneStacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+            layout {
+                average("Recovery", "recovery", index, count, newest) { "\(PhoneFormat.whole($0))%" }
+                average("Sleep", "totalSleepMin", index, count, newest, PhoneFormat.hm)
+                average("Strain", "strain", index, count, newest, PhoneFormat.one)
             }
         }
+        .phoneCard()
+    }
+
+    private func average(_ title: String, _ key: String, _ index: ScoreIndex, _ count: Int, _ newest: String,
+                         _ format: @escaping (Double) -> String) -> some View {
+        let cal = PhoneDays.cal, now = index.average(key, days: count, through: newest, calendar: cal)
+        let before = range == .all ? nil : ScoreHistory.shift(newest, by: -count, calendar: cal)
+            .flatMap { index.average(key, days: count, through: $0, calendar: cal) }
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.footnote).foregroundStyle(StrandPalette.textSecondary)
+            Text(now.map { format($0.value) } ?? "—").font(.system(.title2, design: .rounded).bold().monospacedDigit())
+                .foregroundStyle(now == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
+                .lineLimit(1).minimumScaleFactor(0.7)
+            if let before { Text("was \(format(before.value))").font(.caption).foregroundStyle(StrandPalette.textSecondary) }
+            if let now { Text("\(now.daysWithValue) of \(now.daysAsked) days").font(.caption).foregroundStyle(StrandPalette.textTertiary) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
-    private func monthSection(_ month: String, _ days: [DailySummary]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(Self.monthTitle(month)).font(StrandFont.overline).tracking(StrandFont.overlineTracking)
-                .foregroundStyle(StrandPalette.textTertiary).padding(.leading, 4)
+    private func month(_ month: String, _ days: [DailySummary]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(ScoreHistory.noon(month + "-01", calendar: PhoneDays.cal)?.formatted(.dateTime.month(.wide).year()) ?? month)
+                    .font(.headline).foregroundStyle(StrandPalette.textPrimary).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.leading, 4)
             VStack(spacing: 0) {
+                if !typeSize.phoneStacks {
+                    HStack(spacing: 8) {
+                        Text("Day").frame(width: dayWidth, alignment: .leading)
+                        ForEach(["Recovery", "Sleep", "Strain"], id: \.self) { Text($0).frame(maxWidth: .infinity, alignment: .trailing) }
+                    }
+                    .font(.caption).foregroundStyle(StrandPalette.textTertiary).padding(.vertical, 6).accessibilityHidden(true)
+                }
                 ForEach(days, id: \.day) { s in
-                    Button { open(s.day) } label: { row(s) }.buttonStyle(.plain)
-                    if s.day != days.last?.day { Rectangle().fill(StrandPalette.hairline).frame(height: 1) }
+                    Divider()
+                    Button { nav.pick(s.day); nav.tab = .today } label: { row(s) }.buttonStyle(PhonePressStyle())
                 }
             }
-            .padding(.horizontal, 14)
-            .strandSurface()
+            .phoneCard(padding: 12)
         }
     }
 
     private func row(_ s: DailySummary) -> some View {
-        let rec = s.values["recovery"]
-        return HStack(spacing: 10) {
-            Circle().fill(rec.map { StrandPalette.recoveryColor($0) } ?? StrandPalette.scoreMissing).frame(width: 8, height: 8)
-            Text(ScoreHistory.noon(s.day).map { $0.formatted(.dateTime.weekday(.abbreviated).day()) } ?? s.day)
-                .font(.system(size: 14, weight: .semibold)).foregroundStyle(StrandPalette.textPrimary)
-                .frame(width: 70, alignment: .leading)
-            value(rec.map { "\(Int($0.rounded()))%" })
-            value(s.values["totalSleepMin"].map(PhoneHomeView.hm))
-            value(s.values["strain"].map { String(format: "%.1f", $0) })
-            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(StrandPalette.textTertiary)
+        let v = s.values, stacks = typeSize.phoneStacks
+        let layout = stacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            Text(ScoreHistory.noon(s.day, calendar: PhoneDays.cal)?.formatted(.dateTime.weekday(.abbreviated).day()) ?? s.day)
+                .fontWeight(.semibold).foregroundStyle(StrandPalette.textPrimary).lineLimit(1).minimumScaleFactor(0.8)
+                .frame(width: stacks ? nil : dayWidth, alignment: .leading)
+            value("Recovery", v["recovery"].map { "\(PhoneFormat.whole($0))%" }, v["recovery"].map { StrandPalette.recoveryColor($0) })
+            value("Sleep", v["totalSleepMin"].map(PhoneFormat.hm), StrandPalette.sleepLight)
+            value("Strain", v["strain"].map(PhoneFormat.one), v["strain"].map { StrandPalette.strainColor($0) })
         }
-        .padding(.vertical, 11)
-        .contentShape(Rectangle())
+        .font(.subheadline).padding(.vertical, 11).contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 
-    private func value(_ text: String?) -> some View {
-        Text(text ?? "—").font(.system(size: 13, weight: .semibold).monospacedDigit())
-            .foregroundStyle(text == nil ? StrandPalette.textTertiary : StrandPalette.textSecondary)
-            .frame(maxWidth: .infinity, alignment: .trailing)
-    }
-
-    static func monthTitle(_ month: String) -> String {
-        ScoreHistory.noon(month + "-01").map { $0.formatted(.dateTime.month(.wide).year()) }?.uppercased() ?? month
+    private func value(_ name: String, _ text: String?, _ tint: Color?) -> some View {
+        HStack(spacing: 5) {
+            // Stacked rows have no column headings above them, so each value carries its name.
+            if typeSize.phoneStacks { Text(name).foregroundStyle(StrandPalette.textSecondary); Spacer(minLength: 8) }
+            if text != nil, let tint { Circle().fill(tint).frame(width: 7, height: 7) }
+            Text(text ?? "—").fontWeight(.medium).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(text == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityLabel("\(name) \(text ?? "missing")")
     }
 }

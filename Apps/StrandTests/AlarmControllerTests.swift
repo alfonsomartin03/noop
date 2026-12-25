@@ -866,4 +866,150 @@ extension AlarmControllerTests {
         XCTAssertEqual(c.alarms, [spec])
         XCTAssertEqual(c.next?.alarmId, spec.id)
     }
+
+    // MARK: which device rings (iPhone holds the strap link)
+
+    /// The Mac in companion mode: it shows the phone's alarms, and never rings or writes to the strap.
+    func testOffDutyShowsTheOtherDevicesAlarmsAndStaysSilent() {
+        let (a, link, clock, o) = smartSetup()
+        var onDuty = true
+        a.onDuty = { onDuty }
+        onDuty = false
+        a.dutyChanged()
+        let sent = link.sent.count
+        let phones = alarm(weekdays: Set(1...7), from: clock.now, minutesAhead: 20)
+        a.mirror([phones], ownsStrapSlot: true)
+        XCTAssertEqual(a.alarms, [phones])
+        XCTAssertEqual(a.next?.alarmId, phones.id)
+        for k in 0...60 { at(a, clock, o.windowStart.addingTimeInterval(Double(k) * 60)) }
+        XCTAssertEqual(link.sent.count, sent, "nothing sent to the strap")
+        XCTAssertTrue(link.owners.isEmpty)
+        XCTAssertFalse(a.isRinging)
+        XCTAssertGreaterThan(a.next!.deadline, clock.now.addingTimeInterval(-60), "next alarm stays current")
+        XCTAssertTrue(a.warnings(battery: 5, connected: false).isEmpty)
+        // The strap comes back to this device: the same alarms carry on here.
+        onDuty = true
+        a.dutyChanged()
+        XCTAssertGreaterThan(link.sent.count, sent)
+    }
+
+    func testMirrorIsIgnoredOnTheDeviceThatRings() {
+        let (a, _, _, o) = smartSetup()
+        a.mirror([], ownsStrapSlot: false)
+        XCTAssertEqual(a.next, o)
+    }
+
+    /// The phone's first contact with the Mac takes over its alarms once, without doubling ones already there.
+    func testAdoptAddsOnlyAlarmsNotAlreadyHere() {
+        let (a, _, _, _) = smartSetup()
+        let mine = a.alarms[0]
+        var sameTime = mine; sameTime.id = "mac-copy"
+        let other = AlarmSpec(id: "mac-2", hour: (mine.hour + 5) % 24, minute: 0, weekdays: [7])
+        a.adopt([mine, sameTime, other], ownsStrapSlot: true)
+        XCTAssertEqual(a.alarms.map(\.id), [mine.id, "mac-2"])
+        a.adopt([mine, sameTime, other], ownsStrapSlot: true)
+        XCTAssertEqual(a.alarms.count, 2)
+    }
+
+    // MARK: iPhone: repeats and the double tap
+
+    /// Exact alarm 20 min ahead on a phone that stays awake on the strap's stream; the strap rings by itself.
+    private func phoneRing() -> (AlarmController, FakeLink, Clock, AlarmOccurrence) {
+        let (a, link, clock, _) = smartSetup()
+        a.keepsAwakeOnStream = true
+        var spec = a.alarms[0]; spec.mode = .exact
+        a.save(spec)
+        let o = a.next!
+        // Same time: NOOP only reads the slot back.
+        XCTAssertEqual(link.last?.cmd, .get)
+        respond(a, 67, seq: link.last!.seq, body: readBack(UInt32(o.deadline.timeIntervalSince1970)))
+        XCTAssertEqual(a.states[o.alarmId], .confirmedOnDevice)
+        at(a, clock, o.deadline.addingTimeInterval(-660))
+        XCTAssertFalse(link.owners.isEmpty, "stream starts before the alarm so iOS keeps NOOP running")
+        at(a, clock, o.deadline.addingTimeInterval(1))
+        a.handle(event: event(57, at: o.deadline), live: true)
+        XCTAssertTrue(a.isRinging)
+        return (a, link, clock, o)
+    }
+
+    func testUndismissedAlarmRepeatsAndTheStreamLastsUntilItEnds() {
+        let (a, link, clock, o) = phoneRing()
+        a.handle(event: event(100, at: o.deadline.addingTimeInterval(30), body: [0, 1]), live: true)   // buzz ended by itself
+        XCTAssertTrue(a.isRinging)
+        for k in 1...25 {
+            at(a, clock, o.deadline.addingTimeInterval(Double(k) * 60))
+            if case .set? = link.last?.cmd, a.isRinging { respond(a, 66, seq: link.last!.seq) }
+            if link.last?.cmd == .run {
+                respond(a, 68, seq: link.last!.seq)
+                a.handle(event: event(60, at: clock.now), live: true)
+            }
+            if a.isRinging { XCTAssertFalse(link.owners.isEmpty) }
+        }
+        XCTAssertGreaterThanOrEqual(link.runs, 1, "it buzzed again")
+        XCTAssertLessThanOrEqual(link.runs, AlarmController.maxFollowUps)
+        XCTAssertFalse(a.isRinging)
+        XCTAssertTrue(link.owners.isEmpty, "stream released afterwards")
+    }
+
+    /// The tap can come after the buzz ended, when the strap reports no user dismissal of it.
+    func testDoubleTapAfterTheBuzzEndedStopsRepeats() {
+        let (a, link, clock, o) = phoneRing()
+        a.handle(event: event(100, at: o.deadline.addingTimeInterval(30), body: [0, 1]), live: true)
+        clock.now = o.deadline.addingTimeInterval(60)
+        a.handle(event: event(14, at: clock.now), live: true)
+        XCTAssertFalse(a.isRinging)
+        XCTAssertTrue(link.owners.isEmpty)
+        for k in 2...25 { at(a, clock, o.deadline.addingTimeInterval(Double(k) * 60)) }
+        XCTAssertEqual(link.runs, 0, "no repeat after the double tap")
+        XCTAssertEqual(AlarmHistory.summarize(a.history).first { $0.id == AlarmController.key(o) }?.status, .dismissedOnStrap)
+    }
+
+    /// A double tap hours away from any alarm is not a dismissal.
+    func testDoubleTapWithNothingRingingChangesNothing() {
+        let (a, _, clock, o) = smartSetup()
+        a.handle(event: event(14, at: clock.now), live: true)
+        XCTAssertEqual(a.next, o)
+        XCTAssertFalse(a.history.contains { $0.kind == AlarmHistoryKind.dismissal })
+    }
+
+    /// iOS ended NOOP overnight and relaunched it because the strap rang: the repeats must still happen.
+    func testRelaunchByTheStrapsOwnRingTakesUpTheRepeats() {
+        let (_, _, clock, o) = smartSetup()
+        clock.now = o.deadline.addingTimeInterval(2)
+        let link = FakeLink()
+        let b = AlarmController(defaults: defaults, now: { clock.now }, notifier: FakeNotifier(), history: { nil })
+        b.keepsAwakeOnStream = true
+        b.attach(link: link)
+        XCTAssertNotEqual(b.next, o)
+        b.handle(event: event(57, at: o.deadline), live: true)
+        XCTAssertTrue(b.isRinging)
+        XCTAssertEqual(b.followUpKey, AlarmController.key(o))
+        b.dismiss(key: AlarmController.key(o))
+        XCTAssertFalse(b.isRinging)
+    }
+
+    /// Notifications left with iOS use the engine's identifiers, so a ring replaces them and a dismissal removes them.
+    func testBackupNoticesFollowTheEnginesIdentifiers() {
+        let (_, _, clock, o) = smartSetup()
+        let key = AlarmController.key(o)
+        let n = AlarmController.backupNotices(for: o, now: clock.now)
+        XCTAssertEqual(n.count, 1 + AlarmController.maxFollowUps)
+        XCTAssertTrue(Set(n.map(\.id)).isSubset(of: Set(AlarmController.notificationIds(for: key))))
+        XCTAssertTrue(n.allSatisfy { $0.at > o.deadline && AlarmController.key(ofNotification: $0.id) == key })
+        XCTAssertNil(AlarmController.key(ofNotification: "whoop.battery.low"))
+        XCTAssertEqual(AlarmController.backupNotices(for: o, now: o.deadline.addingTimeInterval(60)).count, AlarmController.maxFollowUps)
+    }
+
+    /// Answering the notification before NOOP handled the deadline finishes the alarm instead of ringing it.
+    func testAnsweringTheNotificationOfAnUnhandledDeadlineFinishesIt() {
+        let (a, link, clock, o) = smartSetup()
+        a.dismiss(key: AlarmController.key(o))
+        XCTAssertEqual(a.next, o, "nothing to dismiss before the deadline")
+        clock.now = o.deadline.addingTimeInterval(30)
+        a.dismiss(key: AlarmController.key(o))
+        XCTAssertNotEqual(a.next, o)
+        at(a, clock, o.deadline.addingTimeInterval(200))
+        XCTAssertEqual(link.runs, 0)
+        XCTAssertFalse(a.isRinging)
+    }
 }

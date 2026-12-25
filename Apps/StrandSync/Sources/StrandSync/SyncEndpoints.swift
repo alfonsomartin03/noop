@@ -36,6 +36,8 @@ public final class MacSyncEndpoint {
     public var onPaired: ((TrustedPeer) -> Void)?
     /// Called with a phone's time-zone log and its public key, before its scores are sent.
     public var onZones: (([ZoneSighting], Data) -> Void)?
+    /// Takes the phone's alarms and answers with the Mac's side. Throws when they couldn't be saved.
+    public var onAlarms: ((AlarmShare) async throws -> AlarmShareReply)?
     private let lock = NSLock()
 
     public static let pageSize = 400
@@ -99,6 +101,14 @@ public final class MacSyncEndpoint {
                         SummaryPage(archiveId: id.archiveId, generation: id.generation, reset: reset, summaries: page)))
                 } catch {
                     try? await session.send(.error, Data("summaries unavailable: \(error)".utf8))
+                }
+            case .alarms:
+                do {
+                    guard let onAlarms else { throw ChannelError.remote("not available") }
+                    let reply = try await onAlarms(try JSONDecoder().decode(AlarmShare.self, from: body))
+                    try await session.send(.alarms, try JSONEncoder().encode(reply))
+                } catch {
+                    try? await session.send(.error, Data("alarms unavailable: \(ChannelError.describe(error))".utf8))
                 }
             default:
                 try? await session.send(.error, Data("unexpected message".utf8)); return
@@ -192,6 +202,12 @@ public final class PhoneSyncClient: SyncTransport {
             changed += try await store.cacheSummaries(page.summaries)
             if page.summaries.count < MacSyncEndpoint.pageSize { return changed }
         }
+    }
+
+    /// Shares this phone's alarms with the Mac.
+    public func shareAlarms(_ share: AlarmShare) async throws -> AlarmShareReply {
+        let data = try await request(.alarms, try JSONEncoder().encode(share))
+        return try JSONDecoder().decode(AlarmShareReply.self, from: data)
     }
 
     private func request(_ type: RecordType, _ body: Data) async throws -> Data {

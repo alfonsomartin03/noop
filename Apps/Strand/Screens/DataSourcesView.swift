@@ -47,7 +47,7 @@ struct DataSourcesView: View {
             HStack(spacing: 8) {
                 Circle().fill(live.bonded ? StrandPalette.statusPositive : StrandPalette.textTertiary)
                     .frame(width: 8, height: 8)
-                Text(live.bonded ? "Strap bonded — collecting." : "Strap not connected — open Live to pair.")
+                Text(CompanionMode.isOn ? "Your iPhone collects from the strap." : live.bonded ? "Strap bonded — collecting." : "Strap not connected — open Live to pair.")
                     .font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
             }
             Text("\(repo.days.count) days · \(repo.sleeps.count) sleeps")

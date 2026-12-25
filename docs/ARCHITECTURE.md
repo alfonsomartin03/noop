@@ -1,6 +1,6 @@
 # NOOP architecture
 
-NOOP is a local companion for WHOOP 4.0/5.0 straps. The Mac archives incoming data and runs scoring. The iPhone collects from the strap in the foreground, syncs to the Mac, and shows its returned daily summaries. `project.yml` defines both app targets and hosted Mac tests.
+NOOP is a local companion for WHOOP 4.0/5.0 straps. The Mac archives incoming data and runs scoring. The iPhone, once the strap is paired to it, is the only device that talks to the strap: it collects, runs the alarms, holds the strap settings, syncs to the Mac and shows the returned daily summaries. `project.yml` defines both app targets and hosted Mac tests.
 
 ## Data flow
 
@@ -17,7 +17,7 @@ WHOOP strap ↔ BLEManager / Commands
 WHOOP ZIP/folder → StrandImport → WhoopImporter → WhoopStore
 iPhone collector → StrandSync → Mac archive → daily summaries → iPhone display
 Settings → Sync & data ↔ DataBackup ↔ user-selected database backup (restore = replacement + relaunch)
-AlarmController → AlarmPlanner / SmartWakeDecider → AlarmDeliveryTransaction → strap + Mac notification
+AlarmController → AlarmPlanner / SmartWakeDecider → AlarmDeliveryTransaction → strap + notification (on the device holding the strap link; `AlarmShare` copies the list and history to the Mac)
 ```
 
 `AppModel` (one instance shared by the window and the menu bar) owns the BLE engine, live state, `Repository`, profile, scoring schedule, imports, battery alerts and alarms. At launch `Repository.prewarm()` opens the store and reads the dashboard rows on a detached task while the first window is built; every caller shares that single open. Scoring runs on a utility task, never in views, and is persisted under a separate `<device>-noop` identity.
@@ -34,6 +34,8 @@ AlarmController → AlarmPlanner / SmartWakeDecider → AlarmDeliveryTransaction
 | `StrandImport` | WHOOP CSV export (ZIP or folder) parsing | WhoopProtocol, WhoopStore, ZIPFoundation |
 | `StrandDesign` | Palette, typography, motion, cards, charts, charging illustration, zone spectrum | — |
 | `StrandSync` | Phone → Mac batch envelope (version, digest), Mac archive ingest and receipts, phone outbox sync pass (#77), encrypted local-network session with code-confirmed pairing and Keychain trust (#79) | WhoopProtocol, WhoopStore |
+
+The phone's screens live in `Apps/StrandPhone`: `PhoneRoot` (tabs, `PhoneNav` with the shared selected day), `PhoneToday`, `PhonePages` (Recovery, Sleep, Strain) and `PhoneHistory`. They read one prebuilt `ScoreIndex` from `PhoneScoreboard`; sync, strap and alarm status are observed only by the small views that show them, so a download doesn't redraw the scores.
 
 Manifests declare macOS 13 and iOS 17. The `StrandPhone` target shares the Mac’s Bluetooth and collection sources.
 

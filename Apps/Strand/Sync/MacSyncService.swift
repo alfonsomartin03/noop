@@ -21,6 +21,10 @@ final class MacSyncService: ObservableObject {
     @Published private(set) var companionMode = CompanionMode.isOn
     /// Set by AppModel: switches the strap link off/on.
     var applyCompanionMode: ((Bool) -> Void)?
+    /// Set by AppModel: shows the iPhone's alarms here and answers with this Mac's.
+    var takeAlarms: ((AlarmShare) -> AlarmShareReply)?
+    /// Set by AppModel: the iPhone's alarm history was saved.
+    var onAlarmHistory: (() -> Void)?
     /// Set by AppModel: called when a phone is paired (to build the detail it will ask for).
     var onPhonePaired: (() -> Void)?
 
@@ -95,6 +99,15 @@ final class MacSyncService: ObservableObject {
                     ZoneTimeline.shared.merge(zones.map { ($0.since, $0.id) }, origin: Self.zoneOrigin(key))
                 }
             }
+            // Fixture launches must not touch the real alarms.
+            if LaunchMode.fixtureStore == nil {
+                ep.onAlarms = { [weak self] share in
+                    // History first: the phone sends it again unless this Mac says it has it.
+                    if !share.history.isEmpty { _ = try await store.appendAlarmEvents(share.history) }
+                    guard let reply = await self?.alarmReply(share) else { throw ChannelError.closed }
+                    return reply
+                }
+            }
             ep.onPaired = { [weak self] _ in
                 Task { @MainActor in
                     self?.phones = (try? self?.trust.peers()) ?? []; self?.pairingOpenUntil = nil
@@ -126,6 +139,11 @@ final class MacSyncService: ObservableObject {
     func setCompanionMode(_ on: Bool) {
         applyCompanionMode?(on)
         companionMode = CompanionMode.isOn
+    }
+
+    private func alarmReply(_ share: AlarmShare) -> AlarmShareReply? {
+        if !share.history.isEmpty { onAlarmHistory?() }
+        return takeAlarms?(share)
     }
 
     func forget(_ peer: TrustedPeer) {

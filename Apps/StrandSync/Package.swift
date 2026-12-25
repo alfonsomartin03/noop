@@ -8,9 +8,10 @@ let package = Package(
     dependencies: [
         .package(path: "../../Backend/WhoopProtocol"),
         .package(path: "../../Backend/WhoopStore"),
+        .package(path: "../../Backend/StrandAnalytics"),
     ],
     targets: [
-        .target(name: "StrandSync", dependencies: ["WhoopProtocol", "WhoopStore"]),
+        .target(name: "StrandSync", dependencies: ["WhoopProtocol", "WhoopStore", "StrandAnalytics"]),
         .testTarget(name: "StrandSyncTests", dependencies: ["StrandSync"]),
     ]
 )

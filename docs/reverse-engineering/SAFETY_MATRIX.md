@@ -64,4 +64,4 @@ Readings older than 10 minutes never trigger an alert. Disabled alerts still adv
 NOOP may send: SET_ALARM_TIME 66 only as `[4, 1, strap-time u32, 00 00, Goose default pattern]` (any other shape is
 refused in `sendWhoop5`); GET 67 `[4,1]`; RUN 68 `[2,1]`; DISABLE-ALL 69 `[2,0xFF]` only when NOOP itself stored the
 alarm (`alarm.ownsStrapAlarm`), so an alarm set by another app is never cleared; haptic 19 one-loop notify buzz and
-STOP 122 `[1]`. Alarm id 0 is invalid. Every alarm write is verified by read-back before the UI says "on strap".
+STOP 122 `[1]`. Alarm id 0 is invalid. Every alarm write is verified by read-back before the UI says "on strap". Only the device holding the strap link sends these (the iPhone in companion mode).

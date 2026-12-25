@@ -94,6 +94,8 @@ enum RecordType: UInt8 {
     case upload = 0x01
     case pairConfirm = 0x02
     case summaries = 0x03
+    /// The phone's alarms and their history. A Mac from before this message closes the session on it.
+    case alarms = 0x04
     case error = 0xFF
 }
 
