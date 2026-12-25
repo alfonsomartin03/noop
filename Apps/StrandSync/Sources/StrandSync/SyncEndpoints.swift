@@ -7,7 +7,11 @@ import WhoopStore
 /// `zones` is the phone's own time-zone log (it travels with the wearer; the Mac may not). Optional both ways: an older
 /// Mac ignores it and an older phone leaves it out.
 struct SummaryRequest: Codable { let since: Int64; let archiveId: String?; let generation: Int?; var zones: [ZoneSighting]? = nil }
-struct SummaryPage: Codable { let archiveId: String; let generation: Int; let reset: Bool; let summaries: [DailySummary] }
+/// `hostName` is the Mac's current `.local` name, for when its address changes. Optional: an older Mac leaves it out.
+struct SummaryPage: Codable {
+    let archiveId: String; let generation: Int; let reset: Bool; let summaries: [DailySummary]
+    var hostName: String? = nil
+}
 
 /// The phone's clock moved to zone `id` (IANA name) at `since` (Unix seconds).
 public struct ZoneSighting: Codable, Equatable, Sendable {
@@ -38,6 +42,8 @@ public final class MacSyncEndpoint {
     public var onZones: (([ZoneSighting], Data) -> Void)?
     /// Takes the phone's alarms and answers with the Mac's side. Throws when they couldn't be saved.
     public var onAlarms: ((AlarmShare) async throws -> AlarmShareReply)?
+    /// This Mac's `.local` name, sent with the scores so the phone still finds it at a new address.
+    public var hostName: (() -> String?)?
     private let lock = NSLock()
 
     public static let pageSize = 400
@@ -98,7 +104,8 @@ public final class MacSyncEndpoint {
                     let page = try await ingestor.store.dailySummaries(deviceId: summaryDeviceId,
                                                                        since: reset ? 0 : req.since, limit: Self.pageSize)
                     try await session.send(.summaries, try JSONEncoder().encode(
-                        SummaryPage(archiveId: id.archiveId, generation: id.generation, reset: reset, summaries: page)))
+                        SummaryPage(archiveId: id.archiveId, generation: id.generation, reset: reset, summaries: page,
+                                    hostName: hostName?())))
                 } catch {
                     try? await session.send(.error, Data("summaries unavailable: \(error)".utf8))
                 }
@@ -143,7 +150,12 @@ public final class MacSyncEndpoint {
 public final class PhoneSyncClient: SyncTransport {
     let identity: DeviceIdentity
     let trust: TrustStore
-    let connect: () async throws -> ByteStream
+    /// The places to try, in order.
+    private let routes: [(host: String?, connect: () async throws -> ByteStream)]
+    /// The host that last answered with the paired Mac's key.
+    public private(set) var reachedHost: String?
+    /// The `.local` name the Mac last sent.
+    public private(set) var macHostName: String?
     let handshakeTimeout: TimeInterval
     /// How long one upload or summary request may take, reply included.
     let requestTimeout: TimeInterval
@@ -151,11 +163,18 @@ public final class PhoneSyncClient: SyncTransport {
 
     public init(identity: DeviceIdentity, trust: TrustStore, handshakeTimeout: TimeInterval = 15,
                 requestTimeout: TimeInterval = 120, connect: @escaping () async throws -> ByteStream) {
-        self.identity = identity; self.trust = trust; self.connect = connect
+        self.identity = identity; self.trust = trust; routes = [(nil, connect)]
         self.handshakeTimeout = handshakeTimeout; self.requestTimeout = requestTimeout
     }
 
-    private func open(accept: @escaping (Data) -> Bool) async throws -> SecureSession {
+    /// Tries `hosts` in order until one proves to be the paired Mac. Pairing only ever uses the first.
+    public init(identity: DeviceIdentity, trust: TrustStore, hosts: [String], handshakeTimeout: TimeInterval = 15,
+                requestTimeout: TimeInterval = 120, dial: @escaping (String) async throws -> ByteStream) {
+        self.identity = identity; self.trust = trust; routes = hosts.map { h in (h, { try await dial(h) }) }
+        self.handshakeTimeout = handshakeTimeout; self.requestTimeout = requestTimeout
+    }
+
+    private func open(_ connect: () async throws -> ByteStream, accept: @escaping (Data) -> Bool) async throws -> SecureSession {
         let stream = try await connect()
         do {
             return try await withDeadline(handshakeTimeout, expire: { stream.close() }) {
@@ -167,7 +186,8 @@ public final class PhoneSyncClient: SyncTransport {
     /// Pairs with the Mac at the other end of `connect`. `confirm` shows the code on the phone and returns the user's
     /// answer; the Mac's user must confirm the same code. Returns the pinned Mac.
     public func pair(phoneName: String, confirm: (String) async -> Bool) async throws -> TrustedPeer {
-        let s = try await open(accept: { _ in true })
+        guard let first = routes.first else { throw ChannelError.closed }
+        let s = try await open(first.connect, accept: { _ in true })
         defer { s.close() }
         guard await confirm(s.pairingCode) else { throw ChannelError.pairingRefused }
         try await s.send(.pairConfirm, Data(phoneName.utf8))
@@ -196,6 +216,7 @@ public final class PhoneSyncClient: SyncTransport {
                 SummaryRequest(since: since, archiveId: source?.archiveId, generation: source?.generation, zones: toSend)))
             toSend = nil
             let page = try JSONDecoder().decode(SummaryPage.self, from: data)
+            if let name = page.hostName.flatMap(MacHosts.valid) { macHostName = name }
             if page.reset {
                 try await store.resetScoreCache(archive: SyncArchiveRef(archiveId: page.archiveId, generation: page.generation))
             }
@@ -229,8 +250,18 @@ public final class PhoneSyncClient: SyncTransport {
 
     private func currentSession() async throws -> SecureSession {
         if let session { return session }
-        let s = try await open(accept: { self.trust.isTrusted($0) })
-        session = s
-        return s
+        var failures: [Error] = []
+        for route in routes {
+            do {
+                let s = try await open(route.connect, accept: { self.trust.isTrusted($0) })
+                session = s; reachedHost = route.host
+                return s
+            } catch {
+                failures.append(error)
+                if error as? ChannelError == .localNetworkDenied { throw error }   // no other host will do better
+            }
+        }
+        // "Not paired" says more than "no answer" from an address the Mac has left.
+        throw failures.first { $0 as? ChannelError == .unknownPeer } ?? failures.first ?? ChannelError.closed
     }
 }

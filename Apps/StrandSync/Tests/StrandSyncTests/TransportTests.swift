@@ -232,6 +232,73 @@ final class TransportTests: XCTestCase {
         phone.disconnect()
     }
 
+    // MARK: a Mac whose address changed
+
+    /// A phone that knows `hosts`; only the ones in `macs` answer.
+    private func phone(hosts: [String], macs: [String: MacSyncEndpoint], tried: @escaping (String) -> Void = { _ in }) -> PhoneSyncClient {
+        PhoneSyncClient(identity: phoneID, trust: phoneTrust, hosts: hosts) { h in
+            tried(h)
+            guard let mac = macs[h] else { throw ChannelError.closed }
+            let (p, m) = MemoryPipe.pair()
+            Task { await mac.serve(m) }
+            return p
+        }
+    }
+
+    func testSyncFindsTheMacByNameWhenItsAddressChanged() async throws {
+        let mac = makeMac()
+        mac.hostName = { "Test-Mac.local" }
+        try await pairBoth(mac, makePhone(mac))
+        try await collect(3)
+        var tried: [String] = []
+        let p = phone(hosts: ["192.168.1.20", "Test-Mac.local"], macs: ["Test-Mac.local": mac]) { tried.append($0) }
+        let r = try await PhoneOutbox(store: phoneStore).sync(over: p)
+        XCTAssertEqual(r.confirmed, [1])
+        try await p.refreshScores(into: phoneStore)
+        XCTAssertEqual(tried, ["192.168.1.20", "Test-Mac.local"], "one session, saved address first")
+        XCTAssertEqual(p.reachedHost, "Test-Mac.local")
+        XCTAssertEqual(p.macHostName, "Test-Mac.local")
+    }
+
+    func testAnotherMacAtTheOldAddressGetsNothing() async throws {
+        let mac = makeMac()
+        try await pairBoth(mac, makePhone(mac))
+        let otherStore = try await WhoopStore.inMemory(), otherTrust = InMemoryTrustStore()
+        try otherTrust.pin(TrustedPeer(publicKey: phoneID.publicKey, name: "iPhone", pairedAt: 0))
+        let other = MacSyncEndpoint(identity: DeviceIdentity(), trust: otherTrust,
+                                    ingestor: MacArchiveIngestor(store: otherStore) { _, _ in }, macName: "Other") { _ in true }
+        try await collect(3)
+        let p = phone(hosts: ["192.168.1.20", "Test-Mac.local"], macs: ["192.168.1.20": other, "Test-Mac.local": mac])
+        let r = try await PhoneOutbox(store: phoneStore).sync(over: p)
+        XCTAssertEqual(r.confirmed, [1])
+        let there = try await otherStore.storageStats_rowCountsForTest(), here = try await macStore.storageStats_rowCountsForTest()
+        XCTAssertEqual(there.hr, 0)
+        XCTAssertEqual(here.hr, 3)
+    }
+
+    func testPairingUsesOnlyTheAddressTheUserEntered() async throws {
+        let mac = makeMac(); mac.openPairingWindow()
+        let p = phone(hosts: ["192.168.1.20", "Test-Mac.local"], macs: ["Test-Mac.local": mac])
+        do { _ = try await p.pair(phoneName: "x") { _ in true }; XCTFail("must not pair by fallback") } catch {}
+        XCTAssertTrue(try phoneTrust.peers().isEmpty)
+    }
+
+    func testHostsToTry() {
+        XCTAssertEqual(MacHosts.candidates(saved: " 192.168.1.20 ", learned: "", pairedNames: ["Sam’s MacBook Pro"]),
+                       ["192.168.1.20", "Sams-MacBook-Pro.local"])
+        XCTAssertEqual(MacHosts.candidates(saved: "studio-2.local", learned: "Studio-2.local", pairedNames: ["Studio"]),
+                       ["studio-2.local", "Studio.local"])
+        XCTAssertEqual(MacHosts.candidates(saved: "", learned: nil, pairedNames: []), [])
+        XCTAssertEqual(MacHosts.localName("Zoë's iMac (2)"), "Zoes-iMac-2.local")
+        XCTAssertNil(MacHosts.localName("工作室"))
+        for bad in ["evil.example.com", "a.b.local", ".local", "-x.local", "x y.local"] { XCTAssertNil(MacHosts.valid(bad), bad) }
+    }
+
+    func testScorePageFromAnOlderMacStillReads() throws {
+        let old = Data(#"{"archiveId":"a","generation":1,"reset":false,"summaries":[]}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(SummaryPage.self, from: old).hostName)
+    }
+
     // MARK: Keychain
 
     func testKeychainKeepsIdentityAndPeers() throws {
