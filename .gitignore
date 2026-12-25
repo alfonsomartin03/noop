@@ -38,7 +38,19 @@ NOOP.app/
 # ── Misc / secrets (never commit) ───────────────────────────────
 *.log
 .env
+.env.*
 secrets.*
+# Signing material and crash reports (they name the Mac, the user and the device)
+*.p12
+*.cer
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+AuthKey_*.p8
+*.ips
+*.crash
+*.xcresult/
+*.xcarchive/
 
 # ── Personal data — NEVER publish (real WHOOP/Apple Health exports) ──
 Fixtures/
@@ -49,14 +61,35 @@ NOOP-Data-Backup-*/
 *.sqlite-wal
 *.sqlite-shm
 *.sqlite-journal
+*.sqlite.*
+*.db
+*.db-wal
+*.db-shm
 export.xml
 export.zip
 *whoop_export*.zip
 *apple_health*.zip
+my_whoop_data*
+# WHOOP export tables: only the synthetic import fixtures are tracked
+physiological_cycles.csv
+sleeps.csv
+workouts.csv
+journal_entries.csv
+!Backend/StrandImport/Tests/StrandImportTests/Resources/*.csv
+# Bluetooth captures: add a reviewed, redacted one with `git add -f`
+*.pcap
+*.pcapng
+*.btsnoop
+*.pklg
+/docs/reverse-engineering/captures/*.jsonl
 __pycache__/
 
 # Personal signing settings (Team ID)
 Local.xcconfig
+
+# Local agent state and worktrees
+/.claude/
+/.worktrees/
 
 # Local task material (AI prompts and working notes)
 /.local/

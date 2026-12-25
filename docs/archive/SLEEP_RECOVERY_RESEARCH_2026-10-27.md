@@ -34,7 +34,7 @@ These observations describe files inspected on the research date, including exis
 | Apple import has an explicitly named SDNN field, but exports it under generic `hrv` | `AppleHealthAggregator.swift`, around line 410 | Trace consumers; prevent a generic label from allowing SDNN to enter an RMSSD baseline. This is a collision risk, not a confirmed finding that every recovery path mixes them. |
 | New respiratory estimation reconstructs time from interval lengths | `RespiratoryRate.swift`; call from `SleepVitals.swift` passes RR values | Audit packet gaps and time compression. Cumulative interval time is appropriate only when beat continuity is established. |
 
-Code entry points: [analytics package](/Users/alfonsomartin/Desktop/noop/Packages/StrandAnalytics/Sources/StrandAnalytics), [app orchestration](/Users/alfonsomartin/Desktop/noop/Strand/Data/IntelligenceEngine.swift), [existing audit](SLEEP_STRAIN_AUDIT.md).
+Code entry points: [analytics package](../../Backend/StrandAnalytics/Sources/StrandAnalytics), [app orchestration](../../Apps/Strand/Data/IntelligenceEngine.swift), [existing audit](SLEEP_STRAIN_AUDIT.md).
 
 ## 3. What validation studies actually establish
 
