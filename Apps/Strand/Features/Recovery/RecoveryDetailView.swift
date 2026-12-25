@@ -202,8 +202,9 @@ struct RecoveryDetailView: View {
     private var maxHRVDetails: [String] {
         if case .unavailable(let why)? = maxHRV { return [why] }
         guard case .value(let n)? = maxHRV else { return [] }
-        let sleep = "\(DayMath.clock(n.sleepStart))–\(DayMath.clock(n.sleepEnd))" + (n.fragments > 1 ? " in \(n.fragments) parts" : "")
-        return MaxHRVCaption.details(windowStart: DayMath.clock(n.max.windowStart), sleep: sleep, validWindows: n.max.validWindows)
+        let zone = ZoneTimeline.shared.displayZone(forSpan: n.sleepStart, n.sleepEnd)
+        let sleep = "\(DayMath.clock(n.sleepStart, in: zone))–\(DayMath.clock(n.sleepEnd, in: zone))" + (n.fragments > 1 ? " in \(n.fragments) parts" : "")
+        return MaxHRVCaption.details(windowStart: DayMath.clock(n.max.windowStart, in: zone), sleep: sleep, validWindows: n.max.validWindows)
     }
 
     private func summary(_ d: DailyMetric?) -> String {

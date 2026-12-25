@@ -35,7 +35,7 @@ enum DayMath {
         return m >= 60 ? "\(m / 60)h\u{00A0}\(m % 60)m" : "\(m)m"
     }
 
-    /// Wall-clock time of `ts` in the zone the wearer was in then.
+    /// Clock time of `ts` on its day's display clock (`ZoneTimeline.displayZone`).
     static func clock(_ ts: Int) -> String { ZoneTimeline.shared.clock(ts) }
     /// Same, but in an explicit zone, so both ends of one night read on one clock.
     static func clock(_ ts: Int, in zone: TimeZone) -> String { ZoneTimeline.shared.clock(ts, in: zone) }

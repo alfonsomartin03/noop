@@ -51,4 +51,21 @@ final class SleepScheduleIntegrationTests: XCTestCase {
         XCTAssertNil(repo.sleepSchedule(age: nil, alarmDeadline: nil))
         XCTAssertNotNil(repo.sleepSchedule(age: nil, alarmDeadline: Date().addingTimeInterval(8 * 3600)))
     }
+
+    /// Pages reload a day's sleep only when `dataVersion` moves, so a night found by background scoring must move it.
+    @MainActor
+    func testANewlyScoredNightReloadsOpenPagesOnce() async throws {
+        let store = try await WhoopStore.inMemory()
+        let repo = Repository(deviceId: "my-whoop", store: store)
+        await repo.refresh()
+        let before = repo.dataVersion, now = Int(Date().timeIntervalSince1970)
+        try await store.upsertSleepSessions([CachedSleepSession(startTs: now - 5 * 3600, endTs: now - 3600, efficiency: 0.9, restingHr: 52,
+                                                                avgHrv: 50, stagesJSON: nil, kind: "primary", sessionId: "sleep-1")],
+                                            deviceId: "my-whoop-noop")
+        await repo.refresh()
+        XCTAssertEqual(repo.sleeps.count, 1)
+        XCTAssertEqual(repo.dataVersion, before + 1)
+        await repo.refresh()
+        XCTAssertEqual(repo.dataVersion, before + 1, "the same rows must not reload anything")
+    }
 }

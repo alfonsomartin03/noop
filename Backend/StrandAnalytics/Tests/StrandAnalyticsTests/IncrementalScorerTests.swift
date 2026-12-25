@@ -12,7 +12,7 @@ final class IncrementalScorerTests: XCTestCase {
 
     /// `count` consecutive local days ending today, oldest first, with today partly elapsed at `now`.
     private func calendar(_ count: Int) -> (days: [String], now: Int) {
-        var c = Calendar.current; c.timeZone = .current
+        var c = Calendar.current; c.timeZone = ZoneTimeline.shared.zone(at: 1_774_008_000)   // the days' own clock, not this Mac's
         let noon = c.date(bySettingHour: 12, minute: 0, second: 0, of: c.date(from: DateComponents(year: 2026, month: 3, day: 20))!)!
         let now = Int(noon.timeIntervalSince1970)
         var days: [String] = [], cursor = now

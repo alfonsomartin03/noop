@@ -169,16 +169,52 @@ public enum SleepStager {
     /// a candidate is emitted with `lowEvidence` = true: the classifier holds it as `uncertain` (counted nowhere), so a
     /// stored user correction still has a span to act on after rescoring.
     public static let napMinHRCoverage: Double = 0.5
+    /// The same for a night-length span: a strap left on a table all night is as still as a sleeper but has no HR. Lower
+    /// than for a nap, since a real night can lose HR for hours. Not applied when the recording has no HR at all.
+    public static let mainMinHRCoverage: Double = 0.2
     /// Deep-stillness naps (v3): a nap-length span that fails ONLY the waking-HR dip is still a nap when the body is
     /// almost motionless minute after minute and its HR sits in the wearer's own sleeping band. A wearer whose resting
-    /// desk HR is close to their nap HR shows no dip versus "awake moving" HR (2026-12-15: 50 min, HR 64 vs 65 awake,
-    /// sleeping level 53), yet the strap barely moved: 94% of minutes had no sample-to-sample gravity change ≥ 5 mg,
+    /// desk HR is close to their nap HR shows no dip versus "awake moving" HR (one reported nap: a dip of
+    /// 1.5 %), yet the strap barely moved: 94% of minutes had no sample-to-sample gravity change ≥ 5 mg,
     /// against ≤ 88% on every night and ≤ 78% on every other daytime still span of the preceding 45 days. One wearer, one
     /// wearer-reported nap with approximate times: a heuristic, not a validated threshold.
     public static let napDeepStillThresholdG: Double = 0.005
     public static let napDeepStillMinFrac: Double = 0.90
+    /// Local waking contrast (v4): the whole-day "awake moving" HR is a poor reference after hard exercise or on a day whose
+    /// quiet hours pull it down (one reported nap had a dip of only 8 % against the day reference, but about 20 % against
+    /// the time just before and after). A still span in the sleeping band is also a nap when its HR is `napMinHRDip` below the moving HR on
+    /// BOTH sides within this many minutes. Both sides, because after a workout HR falls during quiet waking rest too.
+    public static let napLocalReferenceMin: Int = 90
+    /// Quiet share needed on that path, below `napMinQuietFrac`: ordinary turning over (a move every ~9 min) is 0.89 quiet,
+    /// and the heart rate on both sides already speaks for sleep.
+    public static let napLocalMinQuietFrac: Double = 0.85
+    /// Share of the span that must be still runs rather than brief wakes absorbed between them (`mergePeriods`).
+    public static let napLocalMinStillShare: Double = 0.75
+    /// After hard exercise sleeping HR stays raised for hours. With at least this contrast on both sides, a nap may sit up to
+    /// max(`napRaisedHRTolMinBPM`, `napRaisedHRTolFrac`·level) above the sleeping level instead of the usual band.
+    public static let napRaisedHRMinContrast: Double = 0.15
+    public static let napRaisedHRTolMinBPM: Double = 18
+    public static let napRaisedHRTolFrac: Double = 0.35
+    /// Moving-minute HR samples needed on each side before that contrast is trusted.
+    public static let napLocalMinSamples: Int = 300
     /// Versioned nap-evidence rules; part of the scoring algorithm key so stored days re-score when it changes.
-    public static let napDetectionVersion = "nap-evidence-v3"
+    /// v4: local waking contrast, and nap edges recovered from the stillness window (`recoverNapEdges`).
+    public static let napDetectionVersion = "nap-evidence-v4"
+
+    // MARK: Sleep in a moving vehicle
+    //
+    // An aircraft, train or car shakes the strap all the time, so a sleeping minute contains changes ≥ 20 mg and reads as
+    // moving. The shaking also never pauses: almost no minute is under 5 mg, unlike any night in a bed. In such a stretch
+    // stillness is judged above the vibration, and heart rate has to be at the wearer's sleeping level.
+    /// A minute inside a vibrating stretch is quiet below this (g).
+    public static let vibrationQuietThresholdG: Double = 0.04
+    /// At most this share of a stretch's minutes may be deeply still for it to count as vibrating. Measured: 0.00 on the
+    /// one recorded flight; the lowest night fragment in a bed was 0.15.
+    public static let vibrationMaxDeepStillFrac: Double = 0.10
+    /// Without a sleeping-HR reference, a vibrating stretch needs this dip below waking HR.
+    public static let vibrationNoReferenceMinHRDip: Double = 0.25
+    /// Part of the scoring algorithm key.
+    public static let vibrationVersion = "vibration-v1"
     /// Versioned main-sleep acceptance: the motion (quiet-minute) statistic of a bridged span is the observed-minute
     /// weighted quiet fraction of its constituent fragments, excluding the wake/missing gaps between them. Part of the
     /// scoring algorithm key so stored days (including stored "no sleep" results) re-score without new raw data.
@@ -352,8 +388,15 @@ public enum SleepStager {
 
     // MARK: - HR refinement
 
+    /// Rows with `start <= ts <= end`. `rows` must be sorted by time.
     static func rowsBetween<T>(_ rows: [T], start: Int, end: Int, ts: (T) -> Int) -> [T] {
-        rows.filter { ts($0) >= start && ts($0) <= end }
+        func first(_ past: (Int) -> Bool) -> Int {   // first index whose time is `past`
+            var lo = 0, hi = rows.count
+            while lo < hi { let mid = (lo + hi) / 2; if past(ts(rows[mid])) { hi = mid } else { lo = mid + 1 } }
+            return lo
+        }
+        let a = first { $0 >= start }, b = first { $0 > end }
+        return a < b ? Array(rows[a..<b]) : []
     }
 
     // MARK: - Quiet-minute grid
@@ -361,7 +404,15 @@ public enum SleepStager {
     /// One state per absolute minute (ts/60): -1 no data, 0 moving, 1 quiet.
     struct MinuteGrid {
         let first: Int
-        let state: [Int8]
+        var state: [Int8]
+        /// Largest sample-to-sample gravity change of each minute (g); -1 without data.
+        var peak: [Double] = []
+        /// Stretches [start, end) of minutes judged above vehicle vibration (`vibrationQuietThresholdG`).
+        var vibrating: [Range<Int>] = []
+        /// Per-sample movement threshold for staging at `ts`.
+        func moveThreshold(_ ts: Int) -> Double {
+            vibrating.contains { $0.contains(ts / 60) } ? vibrationQuietThresholdG : moveDeltaThresholdG
+        }
         func at(_ minute: Int) -> Int8 {
             let i = minute - first
             return i >= 0 && i < state.count ? state[i] : -1
@@ -406,13 +457,36 @@ public enum SleepStager {
     static func buildMinuteGrid(_ grav: [GravitySample], _ deltas: [Double]) -> MinuteGrid {
         guard let f = grav.first, let l = grav.last else { return MinuteGrid(first: 0, state: []) }
         let first = f.ts / 60, last = l.ts / 60
-        var state = [Int8](repeating: -1, count: last - first + 1)
-        for (g, d) in zip(grav, deltas) {
-            let i = g.ts / 60 - first
-            if d >= quietMinuteThresholdG { state[i] = 0 }
-            else if state[i] == -1 { state[i] = 1 }
+        var peak = [Double](repeating: -1, count: last - first + 1)
+        for (g, d) in zip(grav, deltas) { let i = g.ts / 60 - first; peak[i] = max(peak[i], d) }
+        return MinuteGrid(first: first, state: peak.map { state(peak: $0, below: quietMinuteThresholdG) }, peak: peak)
+    }
+
+    private static func state(peak: Double, below threshold: Double) -> Int8 { peak < 0 ? -1 : (peak < threshold ? 1 : 0) }
+
+    /// Re-judge minutes in vibrating stretches where the wearer's HR is at sleeping level (see `vibrationQuietThresholdG`).
+    /// Everything downstream (runs, bridging, quiet fractions, awake reference) then reads the corrected grid. A stretch
+    /// without HR, or with HR above the sleeping level, is left as it was: shaking hides wakefulness as well as sleep.
+    static func adjustForVibration(_ grid: MinuteGrid, grav: [GravitySample], hr: [HRSample], sleepLevel: Double?,
+                                   awakeRef: Double?) -> MinuteGrid {
+        var tolerant = grid
+        tolerant.state = grid.peak.map { state(peak: $0, below: vibrationQuietThresholdG) }
+        var out = grid
+        for p in buildRuns(grav, classifyQuietMinutes(grav, tolerant)) where p.stage == "sleep" && p.end - p.start >= candidateMinMin * 60 {
+            let lo = p.start / 60 - grid.first, hi = p.end / 60 - grid.first
+            let peaks = grid.peak[lo...hi].filter { $0 >= 0 }
+            guard !peaks.isEmpty,
+                  Double(peaks.filter { $0 < napDeepStillThresholdG }.count) / Double(peaks.count) <= vibrationMaxDeepStillFrac,
+                  (tolerant.quietFraction(p.start, p.end) ?? 0) >= mainMinQuietFrac,
+                  hrMinuteCoverage(hr, start: p.start, end: p.end) >= napMinHRCoverage,
+                  let m = median(rowsBetween(hr, start: p.start, end: p.end) { $0.ts }.map { Double($0.bpm) }) else { continue }
+            let dip = awakeRef.map { 1 - m / $0 }
+            let asleep = sleepLevel.map { m <= $0 && (dip ?? 1) >= napMinHRDip } ?? ((dip ?? 0) >= vibrationNoReferenceMinHRDip)
+            guard asleep else { continue }
+            for i in lo...hi { out.state[i] = tolerant.state[i] }
+            out.vibrating.append((lo + grid.first)..<(hi + grid.first + 1))
         }
-        return MinuteGrid(first: first, state: state)
+        return out
     }
 
     /// Per-record sleep flags: a minute is "sleep" when ≥80% of data minutes in a centered 15-min window are quiet.
@@ -509,13 +583,13 @@ public enum SleepStager {
 
     /// Trim motionless-but-awake time from both ends using the 5-min mean HR (see `edgeHRTolFrac`).
     static func refineEdges(_ p: Period, hr: [HRSample]) -> Period {
-        let seg = hr.filter { $0.ts >= p.start && $0.ts <= p.end }
+        let seg = rowsBetween(hr, start: p.start, end: p.end) { $0.ts }
         guard seg.count >= 600, p.end - p.start >= 2 * 3600 else { return p }
         // 5-min mean HR on a 1-min step.
         var means: [(t: Int, v: Double)] = []
         var t = p.start
         while t + 300 <= p.end {
-            let w = seg.filter { $0.ts >= t && $0.ts < t + 300 }
+            let w = rowsBetween(seg, start: t, end: t + 299) { $0.ts }
             if w.count >= 30 { means.append((t + 150, Double(w.reduce(0) { $0 + $1.bpm }) / Double(w.count))) }
             t += 60
         }
@@ -557,15 +631,21 @@ public enum SleepStager {
         let respS = resp.sorted { $0.ts < $1.ts }
 
         let deltas = gravityDeltas(grav)
-        let grid = buildMinuteGrid(grav, deltas)
-        let flags = classifyQuietMinutes(grav, grid)
-        var runs = buildRuns(grav, flags)
-        runs = mergePeriods(runs)
-
+        var grid = buildMinuteGrid(grav, deltas)
         // Awake reference: HR during minutes with real motion (walking, desk fidgeting, commuting...).
-        let awakeHR = hrS.filter { grid.at($0.ts / 60) == 0 }.map { Double($0.bpm) }
         // Too little waking-motion HR → no dip judgement (the day median is contaminated by the sleep itself).
-        let awakeRef: Double? = awakeHR.count >= awakeRefMinSamples ? median(awakeHR) : nil
+        func awakeReference() -> Double? {
+            let v = hrS.filter { grid.at($0.ts / 60) == 0 }.map { Double($0.bpm) }
+            return v.count >= awakeRefMinSamples ? median(v) : nil
+        }
+        let hintLevel = sleepHRHint.map { $0 * 1.12 }
+        grid = adjustForVibration(grid, grav: grav, hr: hrS, sleepLevel: hintLevel, awakeRef: awakeReference())
+        let flags = classifyQuietMinutes(grav, grid)
+        let rawRuns = buildRuns(grav, flags)
+        let runs = mergePeriods(rawRuns)
+
+        // After the vibration pass, so sleep in a vehicle no longer counts as waking movement.
+        let awakeRef = awakeReference()
 
         func evidence(_ start: Int, _ end: Int) -> Evidence {
             let seg = rowsBetween(hrS, start: start, end: end) { $0.ts }.map { Double($0.bpm) }
@@ -644,10 +724,13 @@ public enum SleepStager {
         let mainHR = joined.filter { $0.kind == .main }.flatMap { m in
             rowsBetween(hrS, start: m.p.start, end: m.p.end) { $0.ts }.map { Double($0.bpm) }
         }
-        let sleepLevel: Double? = median(mainHR) ?? sleepHRHint.map { $0 * 1.12 }
+        let sleepLevel: Double? = median(mainHR) ?? hintLevel
         var lowEvidence = Set<Int>()   // starts of candidates kept only for the wearer to confirm or reject
         joined = joined.filter { j in
-            guard j.kind == .nap else { return true }
+            guard j.kind == .nap else {
+                if !hrS.isEmpty, hrMinuteCoverage(hrS, start: j.p.start, end: j.p.end) < mainMinHRCoverage { lowEvidence.insert(j.p.start) }
+                return true
+            }
             // Missing evidence is not sleep: without HR across most of the span there is nothing to confirm it. The
             // candidate is not dropped, though: a correction the wearer already made on it must survive rescoring.
             let napHR = rowsBetween(hrS, start: j.p.start, end: j.p.end) { $0.ts }.map { Double($0.bpm) }
@@ -659,28 +742,45 @@ public enum SleepStager {
             if let ref = awakeRef, ref > 0 { return 1.0 - m / ref >= napNoReferenceMinHRDip }
             return true
         }
-        // Deep-stillness naps (`napDeepStillMinFrac`): only alongside a sleeping-HR reference, only nap-length still runs
-        // that no accepted span covers, and with HR across most of the span (an off-wrist strap is just as still).
+        // Naps the whole-day waking reference hides: still runs no accepted span covers, in the wearer's sleeping band, with HR
+        // across most of the span (an off-wrist strap is just as still), and either almost motionless
+        // (`napDeepStillMinFrac`) or clearly below the waking HR on both sides (`napLocalReferenceMin`).
         if let lvl = sleepLevel {
             for p in runs where p.stage == "sleep" {
                 let durMin = (p.end - p.start) / 60
-                guard durMin >= napMinMin, durMin < mainMinMin,
+                // The stillness window trims a few minutes off each end, so a 35 min nap arrives here as ~27.
+                guard durMin >= candidateMinMin,
                       !joined.contains(where: { $0.p.start < p.end && $0.p.end > p.start }),
-                      (grid.quietFraction(p.start, p.end) ?? 0) >= napMinQuietFrac,
                       hrMinuteCoverage(hrS, start: p.start, end: p.end) >= napMinHRCoverage,
-                      let m = median(rowsBetween(hrS, start: p.start, end: p.end) { $0.ts }.map { Double($0.bpm) }),
-                      m <= lvl + max(12, 0.25 * lvl),
-                      (deepStillFraction(grav, deltas, start: p.start, end: p.end) ?? 0) >= napDeepStillMinFrac
-                else { continue }
-                joined.append((p, .nap))
+                      let m = median(rowsBetween(hrS, start: p.start, end: p.end) { $0.ts }.map { Double($0.bpm) }) else { continue }
+                let inBand = m <= lvl + max(12, 0.25 * lvl)
+                let motionless = inBand && durMin >= napMinMin && durMin < mainMinMin && (grid.quietFraction(p.start, p.end) ?? 0) >= napMinQuietFrac
+                    && (deepStillFraction(grav, deltas, start: p.start, end: p.end) ?? 0) >= napDeepStillMinFrac
+                // A brief wake inside the nap is judged like one inside a night: on the still runs around it.
+                let still = rawRuns.filter { $0.stage == "sleep" && $0.start < p.end && $0.end > p.start }
+                let contrast = Double(still.reduce(0) { $0 + $1.end - $1.start }) >= napLocalMinStillShare * Double(p.end - p.start)
+                    && (grid.quietFraction(over: still) ?? 0) >= napLocalMinQuietFrac
+                    && (localWakingHR(hrS, grid: grid, around: p).map { ref in
+                        let dip = 1 - m / ref
+                        let raised = dip >= napRaisedHRMinContrast && m <= lvl + max(napRaisedHRTolMinBPM, napRaisedHRTolFrac * lvl)
+                        return dip >= napMinHRDip && (inBand || raised)
+                    } ?? false)
+                guard motionless || contrast else { continue }
+                joined.append((p, durMin < mainMinMin ? .nap : .main))
             }
             joined.sort { $0.p.start < $1.p.start }
+        }
+        for i in joined.indices where joined[i].kind == .nap {
+            let wasLow = lowEvidence.remove(joined[i].p.start) != nil
+            joined[i].p = recoverNapEdges(joined[i].p, grid: grid, notBefore: i > 0 ? joined[i - 1].p.end : grav.first!.ts,
+                                          notAfter: i + 1 < joined.count ? joined[i + 1].p.start : dataEnd)
+            if wasLow { lowEvidence.insert(joined[i].p.start) }
         }
 
         var sessions: [SleepSession] = []
         for (p, kind) in joined {
             let stages = stageSession(start: p.start, end: p.end, grav: grav,
-                                      hr: hrS, rr: rrS, resp: respS)
+                                      hr: hrS, rr: rrS, resp: respS, moveThreshold: grid.moveThreshold)
             let eff = efficiency(start: p.start, end: p.end, stages: stages)
             // Resting HR and HRV come only from valid windows INSIDE this session (see SleepVitals).
             let vitals = SleepVitalsCalculator.compute(start: p.start, end: p.end, stages: stages, hr: hrS, rr: rrS)
@@ -693,6 +793,29 @@ public enum SleepStager {
         }
         sessions.sort { $0.start < $1.start }
         return sessions
+    }
+
+    /// The lower of the median moving-minute HRs just before and just after `p`; nil unless both sides have enough of it.
+    static func localWakingHR(_ hr: [HRSample], grid: MinuteGrid, around p: Period) -> Double? {
+        func side(_ a: Int, _ b: Int) -> Double? {
+            let v = rowsBetween(hr, start: a, end: b) { $0.ts }.filter { grid.at($0.ts / 60) == 0 }.map { Double($0.bpm) }
+            return v.count >= napLocalMinSamples ? median(v) : nil
+        }
+        let w = napLocalReferenceMin * 60
+        guard let before = side(p.start - w, p.start - 1), let after = side(p.end + 1, p.end + w) else { return nil }
+        return min(before, after)
+    }
+
+    /// The centered stillness window cuts a few minutes off each end of a run. For a nap that is a large share, so take back
+    /// the unbroken quiet minutes next to each edge, at most half a window.
+    static func recoverNapEdges(_ p: Period, grid: MinuteGrid, notBefore: Int, notAfter: Int) -> Period {
+        let reach = quietWindowMin / 2
+        var a = p.start / 60, b = p.end / 60
+        let a0 = a, b0 = b
+        while a0 - a < reach, grid.at(a - 1) == 1 { a -= 1 }
+        while b - b0 < reach, grid.at(b + 1) == 1 { b += 1 }
+        return Period(stage: p.stage, start: a == a0 ? p.start : max(a * 60, notBefore),
+                      end: b == b0 ? p.end : min(b * 60 + 59, notAfter))
     }
 
     /// Share (0…1) of the span's gravity minutes whose largest sample-to-sample change stays under
@@ -756,7 +879,8 @@ public enum SleepStager {
 
     /// Build a 30 s hypnogram for [start, end] and return StageSegments.
     static func stageSession(start: Int, end: Int, grav: [GravitySample],
-                             hr: [HRSample], rr: [RRInterval], resp: [RespSample]) -> [StageSegment] {
+                             hr: [HRSample], rr: [RRInterval], resp: [RespSample],
+                             moveThreshold: (Int) -> Double = { _ in moveDeltaThresholdG }) -> [StageSegment] {
         let gSeg = rowsBetween(grav, start: start, end: end) { $0.ts }
         // No motion data: nothing about this span is observed. (Labelling it "light" invented sleep architecture.)
         let unscored = [StageSegment(start: start, end: end, stage: SleepState.unknown.rawValue,
@@ -772,7 +896,7 @@ public enum SleepStager {
 
         let grid = buildEpochGrid(start: Double(start), end: Double(end),
                                   gravTimes: gTimes, gravDeltas: gDeltas,
-                                  hr: hrSeg, rr: rrSeg, resp: respSeg)
+                                  hr: hrSeg, rr: rrSeg, resp: respSeg, moveThreshold: moveThreshold)
         if grid.nEpochs == 0 { return unscored }
 
         let rescaled = rescaleCounts(grid.counts)
@@ -833,7 +957,8 @@ public enum SleepStager {
 
     static func buildEpochGrid(start: Double, end: Double,
                                gravTimes: [Int], gravDeltas: [Double],
-                               hr: [HRSample], rr: [RRInterval], resp: [RespSample]) -> EpochGrid {
+                               hr: [HRSample], rr: [RRInterval], resp: [RespSample],
+                               moveThreshold: (Int) -> Double = { _ in moveDeltaThresholdG }) -> EpochGrid {
         if end <= start {
             return EpochGrid(start: start, end: end, edges: [start], counts: [],
                              moveFrac: [], covered: [], hr: [], rr: [], resp: [])
@@ -863,7 +988,7 @@ public enum SleepStager {
             guard let i = idx(Double(t)) else { continue }
             counts[i] += d
             gravN[i] += 1
-            if d >= moveDeltaThresholdG { moveN[i] += 1 }
+            if d >= moveThreshold(t) { moveN[i] += 1 }
         }
         for r in hr {
             guard let i = idx(Double(r.ts)) else { continue }

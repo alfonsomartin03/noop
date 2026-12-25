@@ -129,6 +129,9 @@ public struct SleepSessionPolicy: Sendable, Equatable {
     /// A primary needs at least this much sleep (or this fraction of the typical night when circadian-aligned).
     public var minPrimaryAsleepMin = 180
     public var minAlignedPrimaryFraction = 0.4
+    /// When nothing on a wake day reaches either bar, the day's best sleep centred in the usual sleeping hours is still its
+    /// main sleep from this much: a short, broken night (a red-eye, insomnia) is a night, not a nap.
+    public var minShortNightAsleepMin = 60
     /// Naps: sessions with less sleep than this stay `uncertain` until confirmed (investigated range 15–20 min).
     public var minNapAsleepMin = 20
     /// Episodes shorter than this are only ever `uncertain` (detection resolution is ~15 min).
@@ -138,7 +141,8 @@ public struct SleepSessionPolicy: Sendable, Equatable {
 
 public enum SleepSessionClassifier {
     /// Part of the scoring algorithm key: bump when grouping or labelling rules change, so stored days re-score.
-    public static let version = "sessions-v2"   // Unchanged by per-night clocks: labels differ only around travel. v2: low-evidence episodes stay uncertain and never join a group
+    /// v2: low-evidence episodes stay uncertain and never join a group. v3: a short night is still the main sleep.
+    public static let version = "sessions-v3"
 
     // MARK: C — grouping
 
@@ -204,10 +208,18 @@ public enum SleepSessionClassifier {
             let aligned = inHabitWindow((s.start + s.end) / 2, habit, policy, minuteOfDay)
             return aligned && Double(asleepMin) >= policy.minAlignedPrimaryFraction * Double(habit.typicalMinutes)
         }
-        var primaries = Set<Int>()
+        // Strictly inside the usual sleeping hours (no slack), so an evening or morning nap never becomes the night.
+        func isShortNight(_ s: ClassifiedSleepSession) -> Bool {
+            !unconfirmed(s) && s.asleepSeconds / 60 >= policy.minShortNightAsleepMin
+                && habit.circularDistance(minuteOfDay((s.start + s.end) / 2)) <= habit.typicalMinutes / 2
+        }
+        var primaries = Set<Int>(), shortNights = Set<Int>()
         for idxs in Dictionary(grouping: sessions.indices, by: { wakeDay(sessions[$0].end) }).values {
             if let best = idxs.filter({ qualifiesPrimary(sessions[$0]) }).max(by: { score(sessions[$0]) < score(sessions[$1]) }) {
                 primaries.insert(best)
+            } else if let best = idxs.filter({ isShortNight(sessions[$0]) }).max(by: { score(sessions[$0]) < score(sessions[$1]) }) {
+                primaries.insert(best)
+                shortNights.insert(best)
             }
         }
         for i in sessions.indices {
@@ -221,6 +233,10 @@ public enum SleepSessionClassifier {
                 sessions[i].reason = s.episodes.count > 1
                     ? "Main sleep, \(s.episodes.count) parts with \(s.gaps.count) awake gap(s) kept"
                     : (aligned ? "Main sleep at your usual time" : "Main sleep (longest sleep, outside your usual hours)")
+                if shortNights.contains(i) {
+                    sessions[i].confidence = 0.6
+                    sessions[i].reason = "Short night: your only sleep in your usual sleeping hours"
+                }
             } else if unconfirmed(s) {
                 sessions[i].kind = .uncertain
                 sessions[i].confidence = 0.2

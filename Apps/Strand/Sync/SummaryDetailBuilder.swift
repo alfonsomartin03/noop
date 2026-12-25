@@ -51,7 +51,7 @@ enum SummaryDetailBuilder {
             let inBed = Double(night.endTs - night.startTs) / 60
             v["sleepStartTs"] = Double(night.startTs)
             v["sleepEndTs"] = Double(night.endTs)
-            let zone = ZoneTimeline.shared.zone(forSpan: night.startTs, night.endTs)
+            let zone = ZoneTimeline.shared.displayZone(forSpan: night.startTs, night.endTs)
             v["sleepUtcOffsetMin"] = Double(zone.secondsFromGMT(for: Date(timeIntervalSince1970: TimeInterval(night.endTs))) / 60)
             v["timeInBedMin"] = inBed.rounded()
             if let asleep = metric?.totalSleepMin { v["awakeMin"] = max(0, inBed - asleep).rounded() }
@@ -74,7 +74,7 @@ enum SummaryDetailBuilder {
                 WorkoutSummary(sport: w.sport, startTs: w.startTs,
                                durationMin: ((w.durationS ?? Double(w.endTs - w.startTs)) / 60).rounded(),
                                strain: w.strain, avgHr: w.avgHr, maxHr: w.maxHr, kcal: w.energyKcal?.rounded(),
-                               utcOffsetMin: ZoneTimeline.shared.zone(at: w.startTs)
+                               utcOffsetMin: ZoneTimeline.shared.displayZone(at: w.startTs)
                                    .secondsFromGMT(for: Date(timeIntervalSince1970: TimeInterval(w.startTs))) / 60)
             }
         guard !v.isEmpty || !workouts.isEmpty else { return nil }
