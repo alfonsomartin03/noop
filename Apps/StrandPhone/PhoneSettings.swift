@@ -13,7 +13,7 @@ struct PhoneSettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Mac address (e.g. 192.168.1.20)", text: $sync.host)
+                    TextField("Mac address or name (e.g. 192.168.1.20)", text: $sync.host)
                         .keyboardType(.numbersAndPunctuation).textInputAutocapitalization(.never).autocorrectionDisabled()
                     TextField("Port", value: $sync.port, format: .number.grouping(.never)).keyboardType(.numberPad)
                     if sync.macs.isEmpty {
@@ -27,7 +27,7 @@ struct PhoneSettingsView: View {
                 } header: {
                     Text("Your Mac")
                 } footer: {
-                    Text("On the Mac: Settings ▸ Sync & data ▸ iPhone sync ▸ Receive from iPhone, then Pair iPhone. Both devices must be on the same network. Swipe a paired Mac to forget it.")
+                    Text("On the Mac: Settings ▸ Sync & data ▸ iPhone sync ▸ Receive from iPhone, then Pair iPhone. Both devices must be on the same network. If your Mac's address changes, NOOP finds it by name. Swipe a paired Mac to forget it.")
                 }
                 Section {
                     if let st = sync.storage {

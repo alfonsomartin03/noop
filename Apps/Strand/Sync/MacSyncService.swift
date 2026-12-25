@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import SystemConfiguration
 import WhoopStore
 import StrandAnalytics
 import StrandSync
@@ -89,6 +90,7 @@ final class MacSyncService: ObservableObject {
                                      macName: Host.current().localizedName ?? "Mac") { [weak self] code in
                 await self?.askUser(code) ?? false
             }
+            ep.hostName = Self.localHostName
             ep.onUpload = { [weak self] _ in
                 Task { @MainActor in self?.lastUpload = Date(); self?.onDataReceived() }
             }
@@ -168,6 +170,11 @@ final class MacSyncService: ObservableObject {
         answerPairing(false)                       // a previous unanswered request is declined
         pairingCode = code
         return await withCheckedContinuation { decision = $0 }
+    }
+
+    /// This Mac's name on the local network (System Settings ▸ General ▸ Sharing). Unlike `gethostname`, a network can't change it.
+    nonisolated static func localHostName() -> String? {
+        SCDynamicStoreCopyLocalHostName(nil).map { "\($0 as String).local" }
     }
 
     /// This Mac's IPv4 addresses on the local network, for the user to type on the phone.

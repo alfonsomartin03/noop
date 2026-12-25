@@ -41,6 +41,8 @@ final class PhoneScoreboard: ObservableObject {
 @MainActor
 final class PhoneSyncModel: ObservableObject {
     @AppStorage("noop.sync.macHost") var host = ""
+    /// The `.local` name the Mac last sent: finds it again when its address changes.
+    @AppStorage("noop.sync.macHostName") private var macHostName = ""
     @AppStorage("noop.sync.macPort") var port = Int(MacSyncListener.defaultPort)
     @Published var macs: [TrustedPeer] = []
     @Published var busy = false
@@ -108,12 +110,13 @@ final class PhoneSyncModel: ObservableObject {
     }
 
     func pair() async {
-        guard let c = makeClient() else { return }
+        guard let c = makeClient(pairing: true) else { return }
         busy = true; defer { busy = false }
         syncError = nil
         do {
             let mac = try await c.pair(phoneName: UIDevice.current.name) { code in await self.ask(code) }
             macs = (try? trust.peers()) ?? []
+            macHostName = ""   // belongs to the Mac paired before
             message = "Paired with \(mac.name)."
             syncError = nil
         } catch {
@@ -131,6 +134,7 @@ final class PhoneSyncModel: ObservableObject {
     private func syncPass() async {
         guard let c = makeClient() else { syncError = message; return }
         busy = true; defer { busy = false }
+        let saved = host
         do {
             let s = try await openStore()
             try await UndecodedForwarder.forward(into: s)
@@ -166,6 +170,9 @@ final class PhoneSyncModel: ObservableObject {
         } catch {
             fail("Sync stopped: \(error.localizedDescription)")
         }
+        // Keep what worked, unless the user typed another address meanwhile.
+        if let name = c.macHostName { macHostName = name }
+        if let reached = c.reachedHost, host == saved { host = reached }
         c.disconnect()
         await load()
     }
@@ -178,6 +185,7 @@ final class PhoneSyncModel: ObservableObject {
     func forget(_ mac: TrustedPeer) {
         try? trust.revoke(publicKey: mac.publicKey)
         macs = (try? trust.peers()) ?? []
+        macHostName = ""
     }
 
     func answer(_ match: Bool) { pairingCode = nil; decision?.resume(returning: match); decision = nil }
@@ -187,12 +195,15 @@ final class PhoneSyncModel: ObservableObject {
         return await withCheckedContinuation { decision = $0 }
     }
 
-    private func makeClient() -> PhoneSyncClient? {
-        let h = host.trimmingCharacters(in: .whitespaces)
-        guard !h.isEmpty, let p = UInt16(exactly: port) else { message = "Enter your Mac's address first."; return nil }
+    /// Pairing uses only the address the user typed; later syncs also try the paired Mac's name.
+    private func makeClient(pairing: Bool = false) -> PhoneSyncClient? {
+        let hosts = MacHosts.candidates(saved: host, learned: pairing ? nil : macHostName, pairedNames: pairing ? [] : macs.map(\.name))
+        guard !hosts.isEmpty, let p = UInt16(exactly: port) else { message = "Enter your Mac's address first."; return nil }
         do {
             let id = try trust.identity()
-            return PhoneSyncClient(identity: id, trust: trust) { try await NWByteStream.connect(host: h, port: p) }
+            return PhoneSyncClient(identity: id, trust: trust, hosts: hosts) {
+                try await NWByteStream.connect(host: $0, port: p, timeout: hosts.count > 1 ? 5 : 10)
+            }
         } catch { message = "Keychain unavailable: \(error.localizedDescription)"; return nil }
     }
 

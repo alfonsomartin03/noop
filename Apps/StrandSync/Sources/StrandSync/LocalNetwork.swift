@@ -3,7 +3,7 @@ import Network
 
 // LocalNetwork.swift — TCP plumbing for the sync session (#79). Encryption and authentication are the session's job
 // (`SecureChannel.swift`); this file only moves bytes. The Mac listens only while the user has started the receiver;
-// the phone connects to an address the user entered. No discovery is advertised.
+// the phone connects to an address the user entered, or to the paired Mac's name (`MacHosts`). Nothing is advertised.
 
 /// A `ByteStream` over an `NWConnection`.
 public final class NWByteStream: ByteStream {
