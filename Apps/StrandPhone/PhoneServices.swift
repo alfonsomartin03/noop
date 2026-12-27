@@ -13,6 +13,7 @@ final class PhoneServices: NSObject, UIApplicationDelegate, ObservableObject {
     let collector = PhoneCollector()
     let profile = ProfileStore()
     private(set) lazy var scoring = PhoneScoringModel(profile: profile, board: sync.board, openStore: { [sync] in try await sync.openStore() })
+    private(set) lazy var stress = PhoneStressModel(openStore: { [sync] in try await sync.openStore() })
     private(set) lazy var alarms = AlarmController(history: { [sync] in try? await sync.openStore() })
     private let batteryMonitor = BatteryMonitor()
     private let wifi = WiFiWatcher()
@@ -37,6 +38,9 @@ final class PhoneServices: NSObject, UIApplicationDelegate, ObservableObject {
             self.scoring.request(.downloadFinished)
             self.sync.autoSync(.downloadFinished)
         }
+        // Body stress needs the sleep and workouts the run before it found.
+        scoring.afterRun = { [stress, collector] in await stress.update(onDuty: collector.active) }
+        collector.wantsPromptHistory = { [stress] in stress.alertsOn }
         sync.reloadScores = { [scoring] in await scoring.reloadBoard() }
         sync.keepFrom = { [scoring] in scoring.keepFrom }
         sync.exchangeScoring = { [weak self] client, store in try await self?.exchangeScoring(client, store) }
@@ -275,6 +279,7 @@ extension PhoneServices: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let id = response.notification.request.identifier
         await MainActor.run {
+            if id.hasPrefix(PhoneStressModel.noticePrefix) { self.stress.openBreathing = true; return }
             guard let key = AlarmController.key(ofNotification: id) else { return }
             self.alarms.dismiss(key: key)
             center.removePendingNotificationRequests(withIdentifiers: AlarmController.notificationIds(for: key))

@@ -27,6 +27,7 @@ struct PhoneTodayPage: View {
                 if !index.isEmpty { PhoneDayStrip(activeDay: day, index: index, pick: nav.pick) }
                 if f.record != nil {
                     PhoneScoreSummary(facts: f, index: index)
+                    PhoneStressCard(day: day)
                     if unusual { PhoneHealthCard(monitor: f.monitor) }
                     PhoneHeartRateCard(facts: f, links: (strain: { nav.open(.strain) }, live: { nav.sheet = .live }))
                 } else if board.loaded {

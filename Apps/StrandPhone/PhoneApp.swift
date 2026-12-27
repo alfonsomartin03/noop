@@ -16,6 +16,7 @@ struct PhoneApp: App {
                 .environmentObject(services.sync).environmentObject(services.sync.board)
                 .environmentObject(services.collector).environmentObject(services.alarms)
                 .environmentObject(services.scoring).environmentObject(services.profile)
+                .environmentObject(services.stress)
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
                     ZoneTimeline.shared.refreshFromSystem(); ZoneTimeline.companion.refreshFromSystem()
                     Task { await services.sync.load() }
