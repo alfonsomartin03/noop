@@ -220,7 +220,8 @@ final class PhoneScoringModel: ObservableObject {
         let today = AnalyticsEngine.dayString(now)
         let keep = keepDay(now: now) ?? today
         let first = ScoreHistory.shift(today, by: -(PhoneRetention.days + PhoneRetention.baselineNights)) ?? keep
-        let all = try await store.phoneDays(deviceId: computedId, fromDay: first, openDays: open)
+        let all = try await DeviceScoring.labelled(try await store.phoneDays(deviceId: computedId, fromDay: first, openDays: open),
+                                                   store: store, rawId: rawId)
         let goal = await PhoneSleepGoal.read(store, rawId: rawId, computedId: computedId, now: now)
         return (all.filter { $0.summary.day >= keep }, ScoreIndex(all.map { $0.summary.day >= keep ? $0.summary : withSleepTimes($0) }), goal)
     }

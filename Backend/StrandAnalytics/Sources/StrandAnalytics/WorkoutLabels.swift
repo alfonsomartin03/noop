@@ -37,6 +37,34 @@ public enum ActivityType: String, CaseIterable, Codable, Sendable {
         }
     }
 
+    /// SF Symbol, on both apps.
+    public var symbol: String {
+        switch self {
+        case .running: return "figure.run"
+        case .walking: return "figure.walk"
+        case .hiking: return "figure.hiking"
+        case .cycling: return "figure.outdoor.cycle"
+        case .swimming: return "figure.pool.swim"
+        case .rowing: return "figure.rower"
+        case .strength: return "figure.strengthtraining.traditional"
+        case .hiit: return "figure.highintensity.intervaltraining"
+        case .yoga: return "figure.yoga"
+        case .boxing: return "figure.boxing"
+        case .elliptical: return "figure.elliptical"
+        case .skiing: return "figure.skiing.downhill"
+        case .tennis: return "figure.tennis"
+        case .golf: return "figure.golf"
+        case .teamSport: return "figure.soccer"
+        case .other: return "figure.mixed.cardio"
+        case .unknown: return "questionmark"
+        }
+    }
+
+    /// The type behind a name as screens show it: a type's own name, or an import's.
+    public init(shownAs name: String) {
+        self = Self.allCases.first { $0.displayName == name } ?? Self(matching: name) ?? .other
+    }
+
     /// The closest type for a free-text imported name, or nil. Imported names are shown verbatim; this only preselects
     /// the picker, so a miss loses nothing.
     public init?(matching name: String) {

@@ -70,6 +70,13 @@ public struct PhoneDay: Equatable, Sendable {
     public init(summary: DailySummary, origin: ScoreOrigin, open: Bool, sleep: [CachedSleepSession], minutes: DayMinutes?) {
         self.summary = summary; self.origin = origin; self.open = open; self.sleep = sleep; self.minutes = minutes
     }
+    /// The same day with other workout names.
+    public func namingWorkouts(_ name: (WorkoutSummary) -> String) -> PhoneDay {
+        guard let ws = summary.workouts, !ws.isEmpty else { return self }
+        let s = DailySummary(day: summary.day, revision: summary.revision, changedAt: summary.changedAt, values: summary.values,
+                             coverage: summary.coverage, removed: summary.removed, workouts: ws.map { $0.named(name($0)) })
+        return PhoneDay(summary: s, origin: origin, open: open, sleep: sleep, minutes: minutes)
+    }
 }
 
 /// The same day scored on both devices, for diagnostics.

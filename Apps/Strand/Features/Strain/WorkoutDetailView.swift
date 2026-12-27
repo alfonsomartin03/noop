@@ -133,7 +133,7 @@ struct WorkoutDetailView: View {
     private var activityMenu: some View {
         Menu {
             ForEach(ActivityType.allCases, id: \.self) { type in
-                Button(type.displayName) { pick(type) }
+                Button { pick(type) } label: { Label(type.displayName, systemImage: type.symbol) }
             }
             if label?.stored != nil {
                 Divider()
