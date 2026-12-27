@@ -86,7 +86,7 @@ public enum LabelProvenance: String, Codable, Sendable {
     case userSelected = "user-selected"
     case imported
     case inferred
-    /// No source: the label is Unknown.
+    /// No source: the label is Unknown. As a stored row: the user removed the label.
     case none
 }
 
@@ -95,7 +95,7 @@ public struct ActivityLabel: Equatable, Sendable {
     /// What to show. An imported name stays as the source wrote it.
     public let name: String
     public let provenance: LabelProvenance
-    /// The stored label behind this, when there is one. Later edits must keep using its span.
+    /// The stored label behind this, when there is one.
     public let stored: WorkoutLabelRow?
 
     public static let unknown = ActivityLabel(type: .unknown, name: ActivityType.unknown.displayName, provenance: .none, stored: nil)
@@ -109,15 +109,31 @@ public enum WorkoutLabels {
 
     /// The stored label covering most of this workout, else one set at its exact start. A re-score that moves, trims,
     /// splits or merges a session keeps the label on whatever still covers the same time.
-    static func stored(for w: WorkoutRow, in labels: [WorkoutLabelRow]) -> WorkoutLabelRow? {
-        func overlap(_ l: WorkoutLabelRow) -> Int { min(l.workoutEndTs, w.endTs) - max(l.workoutStartTs, w.startTs) }
-        let span = max(1, w.endTs - w.startTs)
-        return labels.filter { Double(overlap($0)) >= minOverlap * Double(span) }.max { overlap($0) < overlap($1) }
-            ?? labels.first { $0.workoutStartTs == w.startTs }
+    /// Between two that cover it equally, the newer edit.
+    static func stored(from start: Int, to end: Int, in labels: [WorkoutLabelRow]) -> WorkoutLabelRow? {
+        func overlap(_ l: WorkoutLabelRow) -> Int { min(l.workoutEndTs, end) - max(l.workoutStartTs, start) }
+        let span = max(1, end - start)
+        return labels.filter { Double(overlap($0)) >= minOverlap * Double(span) }
+            .max { (overlap($0), $0.updatedAt) < (overlap($1), $1.updatedAt) }
+            ?? labels.first { $0.workoutStartTs == start }
     }
 
+    /// The row that records the user's choice for the workout [start, end); nil removes their label. An existing label keeps
+    /// the span it was set under. The row always counts as newer than the one it replaces, whatever the two devices' clocks say.
+    public static func edit(_ type: ActivityType?, from start: Int, to end: Int, in labels: [WorkoutLabelRow],
+                            now: Int = Int(Date().timeIntervalSince1970)) -> WorkoutLabelRow {
+        let old = stored(from: start, to: end, in: labels)
+        return WorkoutLabelRow(workoutStartTs: old?.workoutStartTs ?? start, workoutEndTs: old?.workoutEndTs ?? end,
+                               activity: (type ?? .unknown).rawValue,
+                               provenance: (type == nil ? LabelProvenance.none : .userSelected).rawValue,
+                               updatedAt: max(now, (old?.updatedAt ?? 0) + 1))
+    }
+
+    /// The user removed this label; the row only tells the other device.
+    public static func isRemoval(_ l: WorkoutLabelRow) -> Bool { l.provenance == LabelProvenance.none.rawValue }
+
     public static func resolve(_ w: WorkoutRow, labels: [WorkoutLabelRow]) -> ActivityLabel {
-        if let l = stored(for: w, in: labels) {
+        if let l = stored(from: w.startTs, to: w.endTs, in: labels), !isRemoval(l) {
             let type = ActivityType(rawValue: l.activity) ?? .unknown
             return ActivityLabel(type: type, name: type.displayName,
                                  provenance: LabelProvenance(rawValue: l.provenance) ?? .none, stored: l)

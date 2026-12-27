@@ -145,6 +145,8 @@ extension WhoopStore {
 }
 
 /// What a workout was, as stored. `provenance` is a StrandAnalytics `LabelProvenance` raw value. No row means no one said.
+/// A removed label stays as a row with provenance `none`: phone and Mac both edit labels, and without it the other device's
+/// copy would bring the label back.
 public struct WorkoutLabelRow: Equatable, Codable, Sendable {
     public let workoutStartTs: Int
     public let workoutEndTs: Int
@@ -155,31 +157,67 @@ public struct WorkoutLabelRow: Equatable, Codable, Sendable {
         self.workoutStartTs = workoutStartTs; self.workoutEndTs = workoutEndTs; self.activity = activity
         self.provenance = provenance; self.updatedAt = updatedAt
     }
+
+    /// Two devices can place the same workout's edges differently, and so key its label by another start.
+    func sameWorkout(as o: WorkoutLabelRow) -> Bool {
+        let overlap = min(workoutEndTs, o.workoutEndTs) - max(workoutStartTs, o.workoutStartTs)
+        let shorter = max(1, min(workoutEndTs - workoutStartTs, o.workoutEndTs - o.workoutStartTs))
+        return workoutStartTs == o.workoutStartTs || 2 * overlap >= shorter
+    }
+
+    /// One row per workout, the newest edit, oldest workout first. Two devices given the same rows keep the same ones, in
+    /// whatever order they saw them.
+    public static func newest(_ rows: [WorkoutLabelRow]) -> [WorkoutLabelRow] {
+        func rank(_ r: WorkoutLabelRow) -> (Int, String, String, Int, Int) {
+            (r.updatedAt, r.activity, r.provenance, r.workoutStartTs, r.workoutEndTs)
+        }
+        var kept: [WorkoutLabelRow] = []
+        for r in rows.sorted(by: { rank($0) > rank($1) }) where !kept.contains(where: { $0.sameWorkout(as: r) }) { kept.append(r) }
+        return kept.sorted { $0.workoutStartTs < $1.workoutStartTs }
+    }
 }
 
 extension WhoopStore {
     public func setWorkoutLabel(_ r: WorkoutLabelRow) async throws {
-        try syncWrite { db in
-            try db.execute(sql: """
-                INSERT INTO workoutLabel (workoutStartTs, workoutEndTs, activity, provenance, updatedAt) VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(workoutStartTs) DO UPDATE SET workoutEndTs = excluded.workoutEndTs, activity = excluded.activity,
-                    provenance = excluded.provenance, updatedAt = excluded.updatedAt
-                """, arguments: [r.workoutStartTs, r.workoutEndTs, r.activity, r.provenance, r.updatedAt])
-        }
+        try syncWrite { db in try Self.writeLabel(db, r) }
     }
 
-    public func clearWorkoutLabel(workoutStartTs: Int) async throws {
-        try syncWrite { db in
-            try db.execute(sql: "DELETE FROM workoutLabel WHERE workoutStartTs = ?", arguments: [workoutStartTs])
-        }
+    /// Stores what `make` returns for the labels held now, in one transaction, so a sync can't slip in between.
+    public func editWorkoutLabel(_ make: @Sendable ([WorkoutLabelRow]) -> WorkoutLabelRow) async throws {
+        try syncWrite { db in try Self.writeLabel(db, make(try Self.labels(db))) }
     }
 
-    public func workoutLabels() async throws -> [WorkoutLabelRow] {
-        try syncRead { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM workoutLabel ORDER BY workoutStartTs").map {
-                WorkoutLabelRow(workoutStartTs: $0["workoutStartTs"], workoutEndTs: $0["workoutEndTs"], activity: $0["activity"],
-                                provenance: $0["provenance"], updatedAt: $0["updatedAt"])
+    /// Takes in the other device's labels; per workout the newest edit stays. Rows in `settled` that end before `before` and
+    /// weren't edited since are then dropped (the phone, once the Mac has them). Returns whether anything changed.
+    @discardableResult
+    public func mergeWorkoutLabels(_ theirs: [WorkoutLabelRow], dropping settled: [WorkoutLabelRow] = [], before: Int = 0) async throws -> Bool {
+        try syncWrite { db in
+            let mine = try Self.labels(db)
+            var kept = theirs.allSatisfy(mine.contains) ? mine : WorkoutLabelRow.newest(mine + theirs)
+            kept.removeAll { $0.workoutEndTs < before && settled.contains($0) }
+            guard kept != mine else { return false }
+            for r in mine where !kept.contains(r) {
+                try db.execute(sql: "DELETE FROM workoutLabel WHERE workoutStartTs = ?", arguments: [r.workoutStartTs])
             }
+            for r in kept where !mine.contains(r) { try Self.writeLabel(db, r) }
+            return true
+        }
+    }
+
+    static func writeLabel(_ db: Database, _ r: WorkoutLabelRow) throws {
+        try db.execute(sql: """
+            INSERT INTO workoutLabel (workoutStartTs, workoutEndTs, activity, provenance, updatedAt) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(workoutStartTs) DO UPDATE SET workoutEndTs = excluded.workoutEndTs, activity = excluded.activity,
+                provenance = excluded.provenance, updatedAt = excluded.updatedAt
+            """, arguments: [r.workoutStartTs, r.workoutEndTs, r.activity, r.provenance, r.updatedAt])
+    }
+
+    public func workoutLabels() async throws -> [WorkoutLabelRow] { try syncRead { db in try Self.labels(db) } }
+
+    static func labels(_ db: Database) throws -> [WorkoutLabelRow] {
+        try Row.fetchAll(db, sql: "SELECT * FROM workoutLabel ORDER BY workoutStartTs").map {
+            WorkoutLabelRow(workoutStartTs: $0["workoutStartTs"], workoutEndTs: $0["workoutEndTs"], activity: $0["activity"],
+                            provenance: $0["provenance"], updatedAt: $0["updatedAt"])
         }
     }
 }

@@ -552,18 +552,10 @@ final class Repository: ObservableObject {
         return WorkoutLabels.resolve(stored, labels: (try? await store.workoutLabels()) ?? [])
     }
 
-    /// Record the user's choice; nil removes it. An existing label keeps the span it was set under. This changes no
-    /// score: screens reload, nothing is recalculated.
-    func setActivity(_ type: ActivityType?, for w: WorkoutRow, current: ActivityLabel) async {
+    /// Record the user's choice; nil removes it. This changes no score: screens reload, nothing is recalculated.
+    func setActivity(_ type: ActivityType?, for w: WorkoutRow) async {
         guard let store = await ensureStore() else { return }
-        let start = current.stored?.workoutStartTs ?? w.startTs, end = current.stored?.workoutEndTs ?? w.endTs
-        if let type {
-            try? await store.setWorkoutLabel(WorkoutLabelRow(workoutStartTs: start, workoutEndTs: end, activity: type.rawValue,
-                                                             provenance: LabelProvenance.userSelected.rawValue,
-                                                             updatedAt: Int(Date().timeIntervalSince1970)))
-        } else {
-            try? await store.clearWorkoutLabel(workoutStartTs: start)
-        }
+        try? await store.editWorkoutLabel { WorkoutLabels.edit(type, from: w.startTs, to: w.endTs, in: $0) }
         dataVersion += 1
     }
 

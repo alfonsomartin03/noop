@@ -157,6 +157,7 @@ final class AppModel: ObservableObject {
         // Display zones changed (#113): the phone's zone minutes are rebuilt for every scored day on the next refresh.
         profile.$zoneScheme.removeDuplicates().dropFirst()
             .sink { [weak self] _ in Task { await self?.refreshSummaryDetails() } }.store(in: &hrCancellables)
+        sync.onLabels = { [weak self] in self?.repo.dataVersion += 1 }   // no score depends on a label: screens reload
         sync.onPhonePaired = { [weak self] in Task { await self?.refreshSummaryDetails(); await self?.refreshSummaryDetails() } }
         sync.restore()
         if let mode = LaunchMode.fixtureBattery, ["cycle", "charging"].contains(mode) { playFixtureBattery(mode) }

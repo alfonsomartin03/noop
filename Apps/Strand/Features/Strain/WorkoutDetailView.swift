@@ -170,9 +170,8 @@ struct WorkoutDetailView: View {
     }
 
     private func pick(_ type: ActivityType?) {
-        guard let current = label else { return }
         Task {
-            await repo.setActivity(type, for: workout, current: current)
+            await repo.setActivity(type, for: workout)
             label = await repo.activityLabel(workout)
         }
     }
