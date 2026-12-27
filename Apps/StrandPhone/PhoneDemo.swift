@@ -91,7 +91,7 @@ enum PhoneDemo {
             "sleepNeedMin": 465, "sleepStartTs": Double(bed), "sleepEndTs": Double(wake), "sleepTargetMin": 492, "sleepBaselineMin": 465,
             "sleepExertionMin": 12, "sleepCatchUpMin": 15, "sleepDebtMin": 64 + 20 * sin(Double(i)), "sleepDebtAfterTargetMin": 42, "sleepDebtCoveredNights": 7,
             "sleepExertionCoverage": 0.95, "kcal": exercised ? 2740 : 2210, "avgHr": recorded.reduce(0, +) / Double(max(recorded.count, 1)),
-            "maxHr": recorded.max() ?? 0, "minHr": recorded.min() ?? 0, "activeMin": exercised ? 62 : 18, "zone1Min": 80, "zone2Min": 16, "zone3Min": 21,
+            "maxHr": recorded.max() ?? 0, "minHr": recorded.min() ?? 0, "activeMin": exercised ? 51 : 37, "zone1Min": 80, "zone2Min": 16, "zone3Min": 21,
             "zone4Min": exercised ? 14 : 0, "zone5Min": 0, "awakeZone0Min": 700, "awakeZone1Min": 80, "awakeZone2Min": 16, "awakeZone3Min": 21,
             "awakeZone4Min": exercised ? 14 : 0, "awakeZone5Min": 0, "awakeUnrecordedMin": 50, "steps": 8123 + Double(i * 37), "stepsPartial": today ? 1 : 0,
         ]) { $1 }

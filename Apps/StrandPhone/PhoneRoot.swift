@@ -5,9 +5,9 @@ import SwiftUI
 import WhoopStore
 
 enum PhoneTab: String, Hashable { case today, trends }
-/// A score's detail page, pushed on Today.
-enum PhonePage: String, Hashable { case recovery, sleep, strain }
-enum PhoneSheet: String, Identifiable { case strap, alarms, settings, mac, diagnostics, live, health, profile, stress, breathe; var id: String { rawValue } }
+/// A page pushed on Today: a score's detail, or Health.
+enum PhonePage: String, Hashable { case recovery, sleep, strain, health }
+enum PhoneSheet: String, Identifiable { case strap, alarms, settings, mac, diagnostics, live, profile, stress, breathe; var id: String { rawValue } }
 
 /// Where the user is: the tab, the detail page over Today, the day every page shows, and the open sheet.
 @MainActor
@@ -18,7 +18,7 @@ final class PhoneNav: ObservableObject {
     /// The picked day; nil follows the newest scored day.
     @Published var day: String?
     @Published var sheet: PhoneSheet?
-    /// Sleep shows the upcoming night instead of the picked day; Strain shows the workout list.
+    /// Asked for by a link or the demo: Sleep at Tonight; Trends at Strain, where all workouts are.
     @Published var tonight = false
     @Published var workouts = false
     /// Prepared days: not published, pages read it while drawing.
@@ -49,7 +49,7 @@ final class PhoneNav: ObservableObject {
     /// Opens a score's page at the shown day, or at its second view (Sleep ▸ Tonight, Strain ▸ Workouts).
     func open(_ page: PhonePage, second: Bool = false) {
         switch page {
-        case .recovery: break
+        case .recovery, .health: break
         case .sleep: tonight = second
         case .strain: workouts = second
         }
@@ -105,6 +105,7 @@ struct PhoneRootView: View {
                         case .recovery: PhoneRecoveryPage()
                         case .sleep: PhoneSleepPage()
                         case .strain: PhoneStrainPage()
+                        case .health: PhoneHealthView()
                         }
                     }
             }
@@ -132,7 +133,6 @@ struct PhoneRootView: View {
         case .mac: PhoneSettingsView(opening: .mac)
         case .diagnostics: PhoneDiagnosticsSheet()
         case .live: PhoneLiveView()
-        case .health: PhoneHealthView()
         case .profile: PhoneProfileSheet()
         case .stress: PhoneStressSheet()
         case .breathe: PhoneBreatheView()
@@ -147,53 +147,6 @@ private struct PhoneProfileSheet: View {
         NavigationStack {
             PhoneProfileView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-    }
-}
-
-/// The frame of the Recovery, Sleep and Strain pages: title, day stepper, optional view switch, content for the day.
-struct PhoneDayPage<Content: View, Other: View>: View {
-    let title: String
-    let tint: Color
-    /// The page's second view (Tonight, Workouts) and its switch; nil for a page that only shows days.
-    var second: (name: String, on: Binding<Bool>)?
-    @ViewBuilder let content: (PhoneDayFacts) -> Content
-    @ViewBuilder let other: () -> Other
-    @EnvironmentObject private var nav: PhoneNav
-    @EnvironmentObject private var board: PhoneScoreboard
-    @EnvironmentObject private var profile: ProfileStore
-
-    var body: some View {
-        let day = nav.active(board.index), showsOther = second?.on.wrappedValue ?? false
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if let second {
-                    Picker("\(title) view", selection: second.on) { Text("Day").tag(false); Text(second.name).tag(true) }.pickerStyle(.segmented)
-                }
-                if showsOther {
-                    other()
-                } else {
-                    let f = nav.facts.facts(day, board, profile)
-                    if let r = f.record {
-                        content(f)
-                        PhoneScoredNote(record: r)
-                    } else if board.loaded {
-                        PhoneNoScore(day: day, hasAny: !board.index.isEmpty)
-                    }
-                }
-            }
-            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
-        }
-        .background(PhoneBackdrop(tint: tint))
-        .navigationTitle(title).navigationBarTitleDisplayMode(.large)
-        .toolbar {
-            if !showsOther { ToolbarItem(placement: .topBarTrailing) { PhoneDayStepper(day: day, oldest: board.index.oldest) } }
-        }
-    }
-}
-
-extension PhoneDayPage where Other == EmptyView {
-    init(title: String, tint: Color, @ViewBuilder content: @escaping (PhoneDayFacts) -> Content) {
-        self.init(title: title, tint: tint, second: nil, content: content, other: { EmptyView() })
     }
 }
 
