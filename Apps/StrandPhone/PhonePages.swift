@@ -53,7 +53,7 @@ struct PhoneRecoveryPage: View {
                   fixedNote: v["spo2Pct"] == nil ? "Not reported for this night" : "Average during sleep")
             vital(f, .skinTemp, "Skin temperature", "skinTempDevC", unit: "°C", decimals: 1, tint: StrandPalette.metricAmber, tolerance: 0.2,
                   fixedNote: "Change from your baseline (NOOP)")
-            Button { nav.tab = .sleep } label: {
+            Button { nav.open(.sleep) } label: {
                 PhoneTile(label: "Sleep", value: v["totalSleepMin"].map(PhoneFormat.hm),
                           note: v["efficiency"].map { "\(PhoneFormat.whole($0))% efficiency" }, tint: StrandPalette.sleepLight, spark: spark("totalSleepMin", f.day))
             }
@@ -138,12 +138,14 @@ struct PhoneSleepPage: View {
 /// The night: when it started and ended, its stages over time, and the totals.
 private struct PhoneNightCard: View {
     let facts: PhoneDayFacts
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let v = facts.values, n = facts.night, zone = v["sleepUtcOffsetMin"]
+        let row = typeSize.phoneStacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .top))
         VStack(alignment: .leading, spacing: 14) {
             PhoneCardHeader(title: PhoneFormat.nightName(facts.day), symbol: "bed.double.fill", tint: StrandPalette.sleepLight)
-            HStack(alignment: .top) {
+            row {
                 fact("Fell asleep", n.map { $0.clock($0.fellAsleep) } ?? v["sleepStartTs"].map { PhoneFormat.time($0, utcOffsetMin: zone) })
                 fact("Woke up", n.map { $0.clock($0.wokeUp) } ?? v["sleepEndTs"].map { PhoneFormat.time($0, utcOffsetMin: zone) })
                 fact("Time in bed", (v["timeInBedMin"] ?? n?.minutes).map(PhoneFormat.hm))
@@ -210,7 +212,7 @@ private struct PhoneTonightView: View {
 
     var body: some View {
         let v = board.index[PhoneDays.today]?.values ?? [:], hm = PhoneFormat.hm
-        PhoneTonightCard()
+        PhoneTonightCard(opensSleep: false)
         VStack(alignment: .leading, spacing: 10) {
             PhoneCardHeader(title: "Tonight's target", symbol: "moon.stars.fill", tint: StrandPalette.lavender)
             // Exertion from a partly recorded day is a lower bound.
@@ -281,7 +283,7 @@ struct PhoneStrainPage: View {
                       sentence: score == nil ? "No strain for this day yet. It appears once enough heart rate is recorded."
                           : f.day == PhoneDays.today ? "Cardiovascular load so far today." : "Cardiovascular load from your awake-time heart rate.",
                       tint: score.map { StrandPalette.strainColor($0) } ?? StrandPalette.scoreMissing)
-            PhoneHeartRateCard(facts: f, usualResting: board.baseline.usual("restingHr", before: f.day), insights: false)
+            PhoneHeartRateCard(facts: f, usualResting: board.baseline.usual("restingHr", before: f.day))
             PhoneZonesCard(facts: f)
             tiles(f)
             PhoneWorkoutList(facts: f)
@@ -297,8 +299,6 @@ struct PhoneStrainPage: View {
         return PhoneTiles {
             PhoneTile(label: "Active time", value: v["activeMin"].map(PhoneFormat.hm), note: "Zone 2 or higher", tint: StrandPalette.zone2)
             PhoneTile(label: "Energy burned", value: v["kcal"].map { Int($0.rounded()).formatted() }, unit: "kcal", note: "Estimated", tint: StrandPalette.metricAmber)
-            PhoneTile(label: "Average heart rate", value: v["avgHr"].map(PhoneFormat.whole), unit: "bpm", tint: StrandPalette.metricRose)
-            PhoneTile(label: "Peak heart rate", value: v["maxHr"].map(PhoneFormat.whole), unit: "bpm", tint: StrandPalette.statusCritical)
             PhoneTile(label: "Workouts", value: f.record?.summary.workouts.map { "\($0.count)" },
                       note: f.workouts.isEmpty ? "None detected" : "\(PhoneFormat.hm(f.workouts.reduce(0) { $0 + $1.durationMin })) total", tint: StrandPalette.accent)
             PhoneTile(label: "Steps", value: v["steps"].map { (least ? "≥ " : "") + Int($0).formatted() },

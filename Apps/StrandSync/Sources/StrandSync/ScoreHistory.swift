@@ -1,8 +1,8 @@
 import Foundation
 import WhoopStore
 
-/// Browsing the scores the Mac sent back (#80). Pure date and summary logic for the phone's week strip and History
-/// screen, kept here so it can be tested.
+/// Browsing the scores the Mac sent back (#80). Pure date and summary logic for the phone's day strip and day
+/// list, kept here so it can be tested.
 ///
 /// Days are the Mac's local calendar days ("YYYY-MM-DD"), used as labels: the phone never re-buckets them by its own
 /// time zone, so travel or a DST change cannot move a score to another day. Calendar arithmetic is done on noon of
@@ -31,14 +31,6 @@ public enum ScoreHistory {
     /// `day` moved by `delta` calendar days.
     public static func shift(_ day: String, by delta: Int, calendar: Calendar = .current) -> String? {
         noon(day, calendar: calendar).flatMap { calendar.date(byAdding: .day, value: delta, to: $0) }.map { Self.day($0, calendar: calendar) }
-    }
-
-    /// The seven days (Monday first) of the week containing `day`.
-    public static func week(containing day: String, calendar: Calendar = .current) -> [String] {
-        var cal = calendar; cal.firstWeekday = 2
-        guard let d = noon(day, calendar: cal), let start = cal.dateInterval(of: .weekOfYear, for: d)?.start,
-              let startNoon = cal.date(bySettingHour: 12, minute: 0, second: 0, of: start) else { return [] }
-        return (0..<7).compactMap { cal.date(byAdding: .day, value: $0, to: startNoon) }.map { Self.day($0, calendar: cal) }
     }
 
     /// The days from `count - 1` days before `through` up to `through`, oldest first.

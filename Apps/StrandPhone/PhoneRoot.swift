@@ -4,13 +4,17 @@ import StrandSync
 import SwiftUI
 import WhoopStore
 
-enum PhoneTab: String, Hashable { case today, recovery, sleep, strain, trends }
+enum PhoneTab: String, Hashable { case today, trends }
+/// A score's detail page, pushed on Today.
+enum PhonePage: String, Hashable { case recovery, sleep, strain }
 enum PhoneSheet: String, Identifiable { case strap, alarms, settings, diagnostics, live, health, profile; var id: String { rawValue } }
 
-/// Where the user is: the tab, the day every page shows, and the open sheet.
+/// Where the user is: the tab, the detail page over Today, the day every page shows, and the open sheet.
 @MainActor
 final class PhoneNav: ObservableObject {
     @Published var tab: PhoneTab = .today
+    /// The detail pages over Today, first to last; Back removes the last.
+    @Published var path: [PhonePage] = []
     /// The picked day; nil follows the newest scored day.
     @Published var day: String?
     @Published var sheet: PhoneSheet?
@@ -21,11 +25,11 @@ final class PhoneNav: ObservableObject {
     let facts = PhoneFactsCache()
 
     init() {
-        LaunchMode.fixtureTab.flatMap(PhoneTab.init).map { tab = $0 }
+        LaunchMode.fixtureTab.map(launch)
         #if DEBUG
         if PhoneDemo.on {
             let d = UserDefaults.standard
-            d.string(forKey: "noop.demo.tab").flatMap(PhoneTab.init).map { tab = $0 }
+            d.string(forKey: "noop.demo.tab").map(launch)
             sheet = d.string(forKey: "noop.demo.sheet").flatMap(PhoneSheet.init)
             tonight = d.bool(forKey: "noop.demo.second"); workouts = tonight
         }
@@ -37,6 +41,25 @@ final class PhoneNav: ObservableObject {
         #endif
     }
 
+    /// A launch argument's page: a tab, or a detail page over Today.
+    private func launch(_ name: String) {
+        if let t = PhoneTab(rawValue: name) { tab = t } else if let p = PhonePage(rawValue: name) { path = [p] }
+    }
+
+    /// Opens a score's page at the shown day, or at its second view (Sleep ▸ Tonight, Strain ▸ Workouts).
+    func open(_ page: PhonePage, second: Bool = false) {
+        switch page {
+        case .recovery: break
+        case .sleep: tonight = second
+        case .strain: workouts = second
+        }
+        if path.last != page { path.append(page) }
+        tab = .today
+    }
+
+    /// Today's overview of one day.
+    func openDay(_ d: String) { pick(d); path = []; tab = .today }
+
     func active(_ index: ScoreIndex) -> String { day ?? index.newest ?? PhoneDays.today }
 
     /// Any day up to today; today itself goes back to following the newest score.
@@ -47,7 +70,7 @@ final class PhoneNav: ObservableObject {
     }
 }
 
-/// The app's five tabs, in the Mac's order. Scores, curves and trends come from this iPhone's own 10 days
+/// The app's two tabs: Today, with each score's page behind it, and Trends. Scores, curves and trends come from this iPhone's own 10 days
 /// (docs/sprints/PHONE_FIRST_SCORING.md).
 struct PhoneRootView: View {
     @StateObject private var nav = PhoneNav()
@@ -62,10 +85,18 @@ struct PhoneRootView: View {
 
     private var tabs: some View {
         TabView(selection: $nav.tab) {
-            PhoneTodayPage().tabItem { Label("Today", systemImage: "square.grid.2x2.fill") }.tag(PhoneTab.today)
-            PhoneRecoveryPage().tabItem { Label("Recovery", systemImage: "heart.fill") }.tag(PhoneTab.recovery)
-            PhoneSleepPage().tabItem { Label("Sleep", systemImage: "bed.double.fill") }.tag(PhoneTab.sleep)
-            PhoneStrainPage().tabItem { Label("Strain", systemImage: "flame.fill") }.tag(PhoneTab.strain)
+            NavigationStack(path: $nav.path) {
+                PhoneTodayPage()
+                    .navigationTitle("Today").toolbar(.hidden, for: .navigationBar)   // the title names Back
+                    .navigationDestination(for: PhonePage.self) { page in
+                        switch page {
+                        case .recovery: PhoneRecoveryPage()
+                        case .sleep: PhoneSleepPage()
+                        case .strain: PhoneStrainPage()
+                        }
+                    }
+            }
+            .tabItem { Label("Today", systemImage: "square.grid.2x2.fill") }.tag(PhoneTab.today)
             PhoneTrendsPage().tabItem { Label("Trends", systemImage: "chart.xyaxis.line") }.tag(PhoneTab.trends)
         }
         .tint(StrandPalette.accentInk)
@@ -103,7 +134,7 @@ private struct PhoneProfileSheet: View {
     }
 }
 
-/// The frame of the Recovery, Sleep and Strain tabs: title, optional view switch, day stepper, content for the day.
+/// The frame of the Recovery, Sleep and Strain pages: title, day stepper, optional view switch, content for the day.
 struct PhoneDayPage<Content: View, Other: View>: View {
     let title: String
     let tint: Color
@@ -119,12 +150,6 @@ struct PhoneDayPage<Content: View, Other: View>: View {
         let day = nav.active(board.index), showsOther = second?.on.wrappedValue ?? false
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text(title).font(.largeTitle.bold()).foregroundStyle(StrandPalette.textPrimary)
-                        .lineLimit(1).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 8)
-                    if !showsOther { PhoneDayStepper(day: day, oldest: board.index.oldest) }
-                }
                 if let second {
                     Picker("\(title) view", selection: second.on) { Text("Day").tag(false); Text(second.name).tag(true) }.pickerStyle(.segmented)
                 }
@@ -143,6 +168,10 @@ struct PhoneDayPage<Content: View, Other: View>: View {
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
         }
         .background(PhoneBackdrop(tint: tint))
+        .navigationTitle(title).navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            if !showsOther { ToolbarItem(placement: .topBarTrailing) { PhoneDayStepper(day: day, oldest: board.index.oldest) } }
+        }
     }
 }
 
@@ -165,15 +194,13 @@ struct PhoneDayStepper: View {
             arrow("chevron.left", "Previous day") { nav.step(-1, from: day) }.disabled(atStart).opacity(atStart ? 0.3 : 1)
             Button { nav.day = nil } label: {
                 Text(PhoneFormat.dayTitle(day)).font(.subheadline.weight(.semibold)).foregroundStyle(StrandPalette.textPrimary)
-                    .lineLimit(1).fixedSize()
+                    .lineLimit(1).fixedSize().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
             .accessibilityLabel(PhoneFormat.dayLong(day)).accessibilityHint("Shows the newest day")
             arrow("chevron.right", "Next day") { nav.step(1, from: day) }.disabled(day >= PhoneDays.today)
                 .opacity(day >= PhoneDays.today ? 0.3 : 1)
         }
         .buttonStyle(.plain)
-        .background(StrandPalette.surfaceRaised, in: Capsule())
-        .overlay(Capsule().strokeBorder(StrandPalette.hairline, lineWidth: 0.5))
     }
 
     private func arrow(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
@@ -223,9 +250,8 @@ struct PhoneNoScore: View {
             } else {
                 StrandNotice(symbol: "sparkles", title: "Your scores are building",
                              message: "Live heart rate works right away. Recovery, sleep and strain build over your next few nights of wear.")
-                if !collector.active {
-                    Button("Connect strap") { nav.sheet = .strap }.buttonStyle(.borderedProminent).tint(StrandPalette.accent)
-                }
+                Button(collector.active ? "Show live heart rate" : "Connect strap") { nav.sheet = collector.active ? .live : .strap }
+                    .buttonStyle(.borderedProminent).tint(StrandPalette.accent)
             }
         }
     }

@@ -308,6 +308,11 @@ public struct SleepStageBar: View {
 public struct StrandNotice: View {
     let symbol: String, title: String, message: String?
     var tint: Color
+    #if os(iOS)
+    private static let titleFont = Font.subheadline.weight(.semibold), messageFont = Font.footnote   // follow the text size setting
+    #else
+    private static let titleFont = Font.system(size: 14, weight: .semibold), messageFont = Font.system(size: 13)
+    #endif
     public init(symbol: String, title: String, message: String? = nil, tint: Color = StrandPalette.accent) {
         self.symbol = symbol; self.title = title; self.message = message; self.tint = tint
     }
@@ -316,9 +321,9 @@ public struct StrandNotice: View {
             Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(StrandPalette.ink(tint))
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(StrandPalette.textPrimary)
+                Text(title).font(Self.titleFont).foregroundStyle(StrandPalette.textPrimary)
                 if let message {
-                    Text(message).font(.system(size: 13)).foregroundStyle(StrandPalette.textSecondary)
+                    Text(message).font(Self.messageFont).foregroundStyle(StrandPalette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
