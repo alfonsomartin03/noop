@@ -70,4 +70,4 @@ Rules: add migrations, never edit applied ones; keep missing, unknown, partial a
 - Perceived effort, strength volume and HR load are separate quantities; activity detection does not establish a sport.
 - Algorithm versions are part of the scoring key; changing one re-scores affected days.
 
-Evidence and method notes: [MEASUREMENT_VALIDITY](MEASUREMENT_VALIDITY.md), [SLEEP_SESSIONS](SLEEP_SESSIONS.md), [NAP_DETECTION](NAP_DETECTION.md), [HEALTH_MODELS](HEALTH_MODELS.md); protocol evidence in [reverse-engineering](reverse-engineering/README.md).
+Evidence and method notes: [MEASUREMENT_VALIDITY](MEASUREMENT_VALIDITY.md), [STRESS](STRESS.md), [SLEEP_SESSIONS](SLEEP_SESSIONS.md), [NAP_DETECTION](NAP_DETECTION.md), [HEALTH_MODELS](HEALTH_MODELS.md); protocol evidence in [reverse-engineering](reverse-engineering/README.md).

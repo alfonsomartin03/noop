@@ -90,6 +90,8 @@ public final class BLEManager: NSObject, ObservableObject {
     private var wantsRealtime: Bool { !realtimeOwners.isEmpty }
     /// Realtime HR samples with their measurement time (strap second mapped to the Mac clock), for smart wake.
     var onRealtimeHR: ((HRObservation) -> Void)?
+    /// True while someone needs strap history within minutes, also in the background (the iPhone's stress alerts).
+    var wantsPromptHistory: (() -> Bool)?
     /// When battery / pack info was last requested; a poll skipped during a history download runs as soon as it ends.
     private var lastBatteryPollAt = Date.distantPast
     /// Receipt time of the last LIVE pushed state of charge (5.0 events 3 / 29); makes a periodic level read redundant.
@@ -1698,6 +1700,12 @@ extension BLEManager {
             state.updateBattery(BatteryReading(percent: Int(soc.rounded(.down)), charging: nil,
                                                at: eventAt.timeIntervalSince1970, source: .event))
             lastPushedSocAt = Date()
+            // The same gate and rate limit as every other automatic download.
+            if BackfillPolicy.reportAsksForSync(wanted: wantsPromptHistory?() ?? false, wakeWindow: realtimeOwners.contains(AlarmRealtime.owner),
+                                                now: Date().timeIntervalSince1970,
+                                                lastBackfillAt: UserDefaults.standard.object(forKey: Self.backfillLastAtKey) as? Double) {
+                requestSync(.strap)
+            }
         }
         switch e.kind {
         case .hrProfileEnabled: state.hrBroadcast = true

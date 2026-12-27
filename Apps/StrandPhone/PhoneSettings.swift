@@ -16,6 +16,7 @@ struct PhoneSettingsView: View {
                 } footer: {
                     Text("This iPhone calculates your scores itself, from your strap's data and your profile. Diagnostics shows whether everything works.")
                 }
+                PhoneStressSettingsSection()
                 Section {
                     TextField("Mac address (only if it isn't found)", text: $sync.host)
                         .keyboardType(.numbersAndPunctuation).textInputAutocapitalization(.never).autocorrectionDisabled()

@@ -20,6 +20,8 @@ final class PhoneCollector: ObservableObject {
     /// Called when new strap data was saved, and when a history download finished.
     var onDataSaved: (() -> Void)?
     var onDownloadFinished: (() -> Void)?
+    /// Strap history is needed within minutes, in the background too (stress alerts).
+    var wantsPromptHistory: (() -> Bool)?
 
     init() {
         heart = LiveHeartRate(following: live)
@@ -34,6 +36,7 @@ final class PhoneCollector: ObservableObject {
             let b = BLEManager(state: live, deviceId: "my-whoop")
             b.onStoredDataChanged = { [weak self] in self?.onDataSaved?() }
             b.onSyncDownloadFinished = { [weak self] _ in self?.onDownloadFinished?() }
+            b.wantsPromptHistory = { [weak self] in self?.wantsPromptHistory?() ?? false }
             ble = b
         }
         ble?.setBluetoothAllowed(true)

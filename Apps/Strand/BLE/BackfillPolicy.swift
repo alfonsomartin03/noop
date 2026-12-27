@@ -18,6 +18,17 @@ enum BackfillPolicy {
     static let eventFloorSeconds: TimeInterval = 90       // absorbs reconnect-flaps / event bursts
     static let periodicJitterSeconds: TimeInterval = 30
 
+    /// The strap's regular report (every ~10 min) wakes a suspended iPhone, where the 15-min timer stands still.
+    static let reportFloorSeconds: TimeInterval = 540
+
+    /// Whether that report should fetch history. Only for a device that needs fresh data (`wanted`), and never while an
+    /// alarm's wake window reads the live stream, which a download would interrupt.
+    static func reportAsksForSync(wanted: Bool, wakeWindow: Bool, now: TimeInterval, lastBackfillAt: TimeInterval?) -> Bool {
+        guard wanted, !wakeWindow else { return false }
+        // A clock set back must not block it until the old time comes round again.
+        return lastBackfillAt.map { $0 > now || now - $0 >= reportFloorSeconds } ?? true
+    }
+
     static func shouldRun(trigger: BackfillTrigger, now: TimeInterval,
                           lastBackfillAt: TimeInterval?) -> Bool {
         guard let last = lastBackfillAt else { return true }

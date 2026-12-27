@@ -5,7 +5,7 @@ import SwiftUI
 import WhoopStore
 
 enum PhoneTab: String, Hashable { case today, recovery, sleep, strain, trends }
-enum PhoneSheet: String, Identifiable { case strap, alarms, settings, diagnostics, live, health, profile; var id: String { rawValue } }
+enum PhoneSheet: String, Identifiable { case strap, alarms, settings, diagnostics, live, health, profile, stress, breathe; var id: String { rawValue } }
 
 /// Where the user is: the tab, the day every page shows, and the open sheet.
 @MainActor
@@ -77,6 +77,7 @@ struct PhoneRootView: View {
             content(sheet)
             #endif
         }
+        .modifier(PhoneStressRoute())
         .environmentObject(nav)
     }
 
@@ -89,6 +90,8 @@ struct PhoneRootView: View {
         case .live: PhoneLiveView()
         case .health: PhoneHealthView()
         case .profile: PhoneProfileSheet()
+        case .stress: PhoneStressSheet()
+        case .breathe: PhoneBreatheView()
         }
     }
 }
