@@ -6,8 +6,14 @@ options:
     iOS: "17.0"
   createIntermediateGroups: true
   groupSortPosition: top
+configs:
+  Debug: debug
+  Release: release
+  # Hosted tests run inside the app: another bundle ID keeps them out of the installed NOOP's settings and files.
+  Debug-Test: debug
 configFiles:
   Debug: Signing.xcconfig
+  Debug-Test: Signing.xcconfig
   Release: Signing.xcconfig
 settings:
   base:
@@ -68,6 +74,9 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         ENABLE_HARDENED_RUNTIME: NO
         COMBINE_HIDPI_IMAGES: YES
+      configs:
+        Debug-Test:
+          PRODUCT_BUNDLE_IDENTIFIER: com.noopapp.noop.tests
     dependencies:
       - package: WhoopProtocol
       - package: WhoopStore
@@ -147,7 +156,7 @@ schemes:
     run:
       config: Debug
     test:
-      config: Debug
+      config: Debug-Test
       targets:
         - StrandTests
       # Keeps the test host from starting BLE or the store (see AppEntry in StrandApp.swift).
