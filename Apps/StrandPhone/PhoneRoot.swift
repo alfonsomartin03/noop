@@ -7,7 +7,7 @@ import WhoopStore
 enum PhoneTab: String, Hashable { case today, trends }
 /// A score's detail page, pushed on Today.
 enum PhonePage: String, Hashable { case recovery, sleep, strain }
-enum PhoneSheet: String, Identifiable { case strap, alarms, settings, diagnostics, live, health, profile, stress, breathe; var id: String { rawValue } }
+enum PhoneSheet: String, Identifiable { case strap, alarms, settings, mac, diagnostics, live, health, profile, stress, breathe; var id: String { rawValue } }
 
 /// Where the user is: the tab, the detail page over Today, the day every page shows, and the open sheet.
 @MainActor
@@ -129,6 +129,7 @@ struct PhoneRootView: View {
         case .strap: PhoneStrapView()
         case .alarms: PhoneAlarmsView()
         case .settings: PhoneSettingsView()
+        case .mac: PhoneSettingsView(opening: .mac)
         case .diagnostics: PhoneDiagnosticsSheet()
         case .live: PhoneLiveView()
         case .health: PhoneHealthView()

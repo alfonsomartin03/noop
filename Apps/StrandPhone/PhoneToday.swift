@@ -443,7 +443,7 @@ private struct PhoneSyncCard: View {
                     ProgressView().accessibilityLabel("Looking for your Mac")
                 } else if !sync.showsProgress {
                     Button(sync.macs.isEmpty ? "Pair" : sync.syncError != nil ? "Details" : "Sync") {
-                        if sync.macs.isEmpty { nav.sheet = .settings } else if sync.syncError != nil { nav.sheet = .diagnostics }
+                        if sync.macs.isEmpty { nav.sheet = .mac } else if sync.syncError != nil { nav.sheet = .diagnostics }
                         else { Task { await sync.refresh() } }
                     }
                     .buttonStyle(.bordered).tint(StrandPalette.accentInk)
@@ -487,7 +487,7 @@ private struct PhoneSyncFooter: View {
     @EnvironmentObject private var nav: PhoneNav
     var body: some View {
         PhoneQuietLine(symbol: "laptopcomputer", text: sync.quietLine) {
-            Button { if sync.macs.isEmpty { nav.sheet = .settings } else { Task { await sync.refresh() } } } label: {
+            Button { if sync.macs.isEmpty { nav.sheet = .mac } else { Task { await sync.refresh() } } } label: {
                 Text(sync.macs.isEmpty ? "Pair" : "Sync").fontWeight(.semibold).foregroundStyle(StrandPalette.accentInk)
                     .frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(Rectangle())
             }
