@@ -45,15 +45,60 @@ struct PhoneCardHeader: View {
     let tint: Color
     var trailing: String?
     var opens = false
+    /// The chevron right after the title, for a header that shares its line with another button.
+    var chevronByTitle = false
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: symbol).font(.footnote.weight(.semibold)).foregroundStyle(StrandPalette.ink(tint))
             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(StrandPalette.textPrimary)
+            if opens, chevronByTitle { chevron }
             Spacer(minLength: 8)
             if let trailing { Text(trailing).font(.footnote).foregroundStyle(StrandPalette.textSecondary) }
-            if opens { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(StrandPalette.textTertiary) }
+            if opens, !chevronByTitle { chevron }
         }
+    }
+
+    private var chevron: some View { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(StrandPalette.textTertiary) }
+}
+
+/// One thing in one row: what it is, its state in words, and an optional small mark. The card around it is the caller's.
+struct PhoneCompactRow<Mark: View>: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let value: String
+    var valueTint: Color = StrandPalette.textPrimary
+    var detail: String?
+    var opens = true
+    @ViewBuilder var mark: () -> Mark
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if !typeSize.phoneStacks {
+                Image(systemName: symbol).font(.footnote.weight(.semibold)).foregroundStyle(StrandPalette.ink(tint))
+                    .frame(width: 36, height: 36).background(tint.opacity(0.16), in: Circle()).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.caption).foregroundStyle(StrandPalette.textSecondary)
+                Text(value).font(.subheadline.weight(.semibold)).foregroundStyle(valueTint)
+                if let detail { Text(detail).font(.caption).foregroundStyle(StrandPalette.textSecondary) }
+                if typeSize.phoneStacks { mark().padding(.top, 6) }
+            }
+            .multilineTextAlignment(.leading)
+            Spacer(minLength: 4)
+            if !typeSize.phoneStacks { mark() }
+            if opens { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(StrandPalette.textTertiary).accessibilityHidden(true) }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension PhoneCompactRow where Mark == EmptyView {
+    init(symbol: String, tint: Color, title: String, value: String, detail: String? = nil, opens: Bool = true) {
+        self.init(symbol: symbol, tint: tint, title: title, value: value, detail: detail, opens: opens) { EmptyView() }
     }
 }
 
@@ -73,32 +118,56 @@ struct PhoneRing<Center: View>: View {
     }
 }
 
-/// One score as a ring with its name and a word or two under it.
+/// One score as a ring with its name, a word on it and the one or two numbers behind it. At very large text sizes the ring
+/// stands beside the words instead of above them.
 struct PhoneScoreRing: View {
+    struct Fact {
+        let label: String, value: String?
+        /// The label in full, for VoiceOver.
+        var spoken: String?
+    }
     let title: String
     let value: String?
     let fraction: Double
     let caption: String
     let tint: Color
+    let facts: [Fact]
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(spacing: 8) {
+        let stacks = typeSize.phoneStacks
+        let layout = stacks ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(spacing: 10))
+        layout {
             PhoneRing(fraction: value == nil ? nil : fraction, tint: tint, lineWidth: 9) {
-                Text(value ?? "—").font(.system(size: 25, weight: .bold, design: .rounded).monospacedDigit())
+                Text(value ?? "—").font(.system(size: stacks ? 33 : 27, weight: .bold, design: .rounded).monospacedDigit())
                     .foregroundStyle(value == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
                     .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 10)
             }
-            .frame(maxWidth: 104).aspectRatio(1, contentMode: .fit)
-            VStack(spacing: 1) {
-                Text(title).font(.footnote.weight(.semibold)).foregroundStyle(StrandPalette.textPrimary)
-                Text(caption).font(.footnote).foregroundStyle(value == nil ? StrandPalette.textTertiary : StrandPalette.scoreInk(tint))
+            .frame(maxWidth: stacks ? 124 : 104).aspectRatio(1, contentMode: .fit)
+            VStack(alignment: stacks ? .leading : .center, spacing: 8) {
+                VStack(alignment: stacks ? .leading : .center, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(StrandPalette.textPrimary)
+                        Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(StrandPalette.textTertiary)
+                    }
+                    Text(caption).font(.footnote).foregroundStyle(value == nil ? StrandPalette.textTertiary : StrandPalette.scoreInk(tint))
+                }
+                VStack(alignment: stacks ? .leading : .center, spacing: 3) {
+                    ForEach(facts, id: \.label) { f in
+                        Text("\(f.label) ").foregroundStyle(StrandPalette.textSecondary)
+                            + Text(f.value ?? "—").fontWeight(.semibold).foregroundStyle(f.value == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
+                    }
+                    .font(.footnote.monospacedDigit())
+                }
             }
-            .lineLimit(1).minimumScaleFactor(0.8)
+            .lineLimit(stacks ? 2 : 1).minimumScaleFactor(0.75)
+            if stacks { Spacer(minLength: 0) }
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title).accessibilityValue("\(value ?? "no score"), \(caption)")
+        .accessibilityLabel(title)
+        .accessibilityValue(([value ?? "no score", caption] + facts.map { "\($0.spoken ?? $0.label) \($0.value ?? "missing")" }).joined(separator: ", "))
     }
 }
 
@@ -110,15 +179,17 @@ struct PhoneHero: View {
     let word: String
     let sentence: String
     let tint: Color
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 18) {
+        let layout = typeSize.phoneStacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) : AnyLayout(HStackLayout(spacing: 18))
+        layout {
             PhoneRing(fraction: value == nil ? nil : fraction, tint: tint, lineWidth: 13) {
                 VStack(spacing: 0) {
                     Text(value ?? "—").font(.system(size: 36, weight: .bold, design: .rounded).monospacedDigit())
                         .foregroundStyle(value == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
                         .lineLimit(1).minimumScaleFactor(0.6)
-                    if let unit, value != nil { Text(unit).font(.caption).foregroundStyle(StrandPalette.textSecondary) }
+                    if let unit, value != nil { Text(unit).font(.caption).foregroundStyle(StrandPalette.textSecondary).dynamicTypeSize(...DynamicTypeSize.xxLarge) }
                 }
                 .padding(.horizontal, 14)
             }
@@ -128,7 +199,7 @@ struct PhoneHero: View {
                 Text(sentence).font(.subheadline).foregroundStyle(StrandPalette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 0)
+            if !typeSize.phoneStacks { Spacer(minLength: 0) }
         }
         .phoneCard()
         .accessibilityElement(children: .combine)
@@ -211,24 +282,6 @@ private struct PhoneTileLayout: Layout {
             }
             y += h + spacing
         }
-    }
-}
-
-/// A label and value pill under a card's headline, as on the Mac's Today cards.
-struct PhoneChip: View {
-    let label: String, value: String?, tint: Color
-    var body: some View {
-        HStack(spacing: 8) {
-            Circle().fill(tint).frame(width: 8, height: 8)
-            Text(label).font(.footnote.weight(.semibold)).foregroundStyle(StrandPalette.textSecondary)
-            Spacer(minLength: 4)
-            Text(value ?? "—").font(.subheadline.bold().monospacedDigit())
-                .foregroundStyle(value == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
-        }
-        .lineLimit(1).minimumScaleFactor(0.75)
-        .padding(.horizontal, 12).padding(.vertical, 7)
-        .background(StrandPalette.surfaceInset, in: Capsule())
-        .accessibilityElement(children: .combine)
     }
 }
 

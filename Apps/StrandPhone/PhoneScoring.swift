@@ -48,6 +48,9 @@ final class PhoneScoringModel: ObservableObject {
     }
     private static let savedKey = "noop.scoring.state"
 
+    /// After each run that worked or had nothing new to score, within the same background time.
+    var afterRun: (() async -> Void)?
+
     private let openStore: () async throws -> WhoopStore
     private let profile: ProfileStore
     private let board: PhoneScoreboard
@@ -141,7 +144,7 @@ final class PhoneScoringModel: ObservableObject {
             // Read before the run: rows that arrive during it count as new next time.
             let inputs = Inputs(marks: try await store.streamMarks(), profile: p, day: AnalyticsEngine.dayString(now),
                                 zone: ZoneTimeline.shared.zone(at: now).identifier)
-            guard ScoringSchedule.needsRun(cause, inputsChanged: inputs != lastInputs) else { return }
+            guard ScoringSchedule.needsRun(cause, inputsChanged: inputs != lastInputs) else { await afterRun?(); return }
             func score() async throws -> DeviceScoringOutcome {
                 try await Task.detached(priority: .utility) {
                     try await DeviceScoring.runOnPhone(store: store, rawId: Self.rawId, profile: p, now: now)
@@ -172,6 +175,7 @@ final class PhoneScoringModel: ObservableObject {
                        error: error.localizedDescription), cause: cause)
         }
         await reloadBoard()
+        if lastRun?.error == nil { await afterRun?() }
     }
 
     private func finish(_ r: Run, cause: ScoringSchedule.Cause) {
@@ -220,7 +224,8 @@ final class PhoneScoringModel: ObservableObject {
         let today = AnalyticsEngine.dayString(now)
         let keep = keepDay(now: now) ?? today
         let first = ScoreHistory.shift(today, by: -(PhoneRetention.days + PhoneRetention.baselineNights)) ?? keep
-        let all = try await store.phoneDays(deviceId: computedId, fromDay: first, openDays: open)
+        let all = try await DeviceScoring.labelled(try await store.phoneDays(deviceId: computedId, fromDay: first, openDays: open),
+                                                   store: store, rawId: rawId)
         let goal = await PhoneSleepGoal.read(store, rawId: rawId, computedId: computedId, now: now)
         return (all.filter { $0.summary.day >= keep }, ScoreIndex(all.map { $0.summary.day >= keep ? $0.summary : withSleepTimes($0) }), goal)
     }

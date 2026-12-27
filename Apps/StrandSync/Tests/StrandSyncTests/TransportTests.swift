@@ -50,6 +50,13 @@ final class MemoryPipe: ByteStream {
     func close() { shut(); peer?.shut() }
 }
 
+/// Secrets in memory that can refuse to be read, like a Keychain item after an update with another signature.
+private final class FlakyItems: SecretItems {
+    var stored: [String: Data] = [:], failure: Error?
+    func read(_ account: String) throws -> Data? { if let failure { throw failure }; return stored[account] }
+    func write(_ account: String, _ data: Data) throws { stored[account] = data }
+}
+
 final class TransportTests: XCTestCase {
     var macStore: WhoopStore!
     var phoneStore: WhoopStore!
@@ -402,6 +409,50 @@ final class TransportTests: XCTestCase {
         XCTAssertFalse(store.isTrusted(peer.publicKey))
     }
 
+    func testAFailedReadNeverForgetsPeersOrReplacesTheIdentity() throws {
+        let items = FlakyItems(), store = KeychainTrustStore(items: items)
+        let id = try store.identity()
+        let peer = TrustedPeer(publicKey: Data(repeating: 7, count: 32), name: "iPhone", pairedAt: 1)
+        try store.pin(peer)
+        let before = items.stored
+        items.failure = KeychainTrustStore.KeychainError(status: errSecAuthFailed)
+        XCTAssertThrowsError(try store.peers(), "an error, not an empty list")
+        XCTAssertThrowsError(try store.identity())
+        XCTAssertThrowsError(try store.trusts(peer.publicKey))
+        XCTAssertThrowsError(try store.pin(TrustedPeer(publicKey: Data(repeating: 8, count: 32), name: "x", pairedAt: 2)))
+        XCTAssertThrowsError(try store.revoke(publicKey: peer.publicKey))
+        XCTAssertEqual(items.stored, before, "nothing written over what can't be read")
+        items.failure = nil
+        XCTAssertEqual(try store.identity().publicKey, id.publicKey)
+        XCTAssertEqual(try store.peers(), [peer])
+    }
+
+    func testAMissingIdentityIsNotReplacedWhilePhonesArePaired() throws {
+        let items = FlakyItems(), store = KeychainTrustStore(items: items)
+        let peer = TrustedPeer(publicKey: Data(repeating: 7, count: 32), name: "iPhone", pairedAt: 1)
+        try store.pin(peer)
+        XCTAssertThrowsError(try store.identity()) { XCTAssertTrue($0 is KeychainTrustStore.IdentityMissing) }
+        XCTAssertNil(items.stored["identity"])
+        try store.revoke(publicKey: peer.publicKey)
+        XCTAssertNoThrow(try store.identity(), "with nothing paired a new key harms nobody")
+    }
+
+    /// The phone must not hear "unknown device" from a Mac that merely can't read its list.
+    func testAnUnreadableListHangsUpInsteadOfDenyingThePhone() async throws {
+        let items = FlakyItems(), store = KeychainTrustStore(items: items)
+        try store.pin(TrustedPeer(publicKey: phoneID.publicKey, name: "iPhone", pairedAt: 0))
+        try phoneTrust.pin(TrustedPeer(publicKey: macID.publicKey, name: "Mac", pairedAt: 0))
+        let mac = MacSyncEndpoint(identity: macID, trust: store, ingestor: MacArchiveIngestor(store: macStore) { _, _ in },
+                                  macName: "Mac") { _ in XCTFail("no pairing"); return true }
+        mac.openPairingWindow()
+        items.failure = KeychainTrustStore.KeychainError(status: errSecAuthFailed)
+        do { _ = try await makePhone(mac).refreshScores(into: phoneStore); XCTFail("not served") } catch {
+            XCTAssertNotEqual(error as? ChannelError, .unknownPeer)
+        }
+        items.failure = nil
+        _ = try await makePhone(mac).refreshScores(into: phoneStore)
+    }
+
     // MARK: scores sent back (#79)
 
     private func score(_ days: [String], recovery: Double) async throws {
@@ -627,6 +678,12 @@ final class TransportTests: XCTestCase {
         XCTAssertEqual(got, [share, share])
         let rows = try await macStore.alarmEvents()
         XCTAssertEqual(rows.count, 1, "history sent twice is stored once")
+    }
+
+    func testAnOlderPhoneDoesNotSayWhetherItCollects() throws {
+        XCTAssertNil(try JSONDecoder().decode(AlarmShare.self, from: Data(#"{"adopted":true,"alarms":[],"ownsStrapSlot":false,"history":[]}"#.utf8)).collecting)
+        let new = AlarmShare(adopted: false, alarms: [], ownsStrapSlot: false, history: [], collecting: true)
+        XCTAssertEqual(try JSONDecoder().decode(AlarmShare.self, from: JSONEncoder().encode(new)), new)
     }
 
     func testAnUnpairedPhoneCannotShareAlarms() async throws {

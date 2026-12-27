@@ -14,7 +14,7 @@ extension HealthMetricReading: Identifiable {
         default: return StrandPalette.textTertiary
         }
     }
-    var phoneRange: String? { baseline.map { "range \(metric.text($0.low)) to \(metric.text($0.high))" } }
+    var phoneRange: String? { baseline.map { "Range \(metric.text($0.low)) to \(metric.text($0.high))" } }
 }
 
 extension HealthMetric {
@@ -24,63 +24,132 @@ extension HealthMetric {
     }
 }
 
-/// Health: the Health Monitor and the day's heart-rate activation, as on the Mac.
+/// Health on the shown day, pushed on Today: whether anything is out of its range, the vitals with those first, then the models behind "More".
 struct PhoneHealthView: View {
     @EnvironmentObject private var nav: PhoneNav
     @EnvironmentObject private var board: PhoneScoreboard
     @EnvironmentObject private var profile: ProfileStore
-    @Environment(\.dismiss) private var dismiss
     @State private var detail: HealthMetricReading?
 
     var body: some View {
-        let today = nav.facts.facts(PhoneDays.today, board, profile), shown = nav.facts.facts(nav.active(board.index), board, profile)
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Health Monitor").font(.title2.bold()).foregroundStyle(StrandPalette.textPrimary).accessibilityAddTraits(.isHeader)
-                        Text(today.monitor.headline).font(.subheadline)
-                            .foregroundStyle(today.monitor.deviations.isEmpty ? StrandPalette.textSecondary : StrandPalette.statusWarningInk)
+        let shown = nav.facts.facts(nav.active(board.index), board, profile), all = shown.monitor.readings
+        let unusual = shown.monitor.deviations, normal = all.filter { $0.status == .within }, unknown = all.filter { !$0.status.isUsable }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(answer(unusual.count, normal.count)).font(.title2.bold()).foregroundStyle(StrandPalette.textPrimary).accessibilityAddTraits(.isHeader)
+                    if all.contains(where: { $0.latest != nil }) {
+                        Text(shown.day == PhoneDays.today ? "Last night" : "The night to \(PhoneFormat.dayLong(shown.day))").font(.subheadline).foregroundStyle(StrandPalette.textSecondary)
                     }
-                    ForEach(today.monitor.readings) { r in
-                        Button { detail = r } label: { PhoneMonitorRow(reading: r) }.buttonStyle(PhonePressStyle())
-                            .accessibilityHint("Opens history and personal range")
-                    }
-                    Text("Each value is compared with your range from up to \(HealthMonitor.lookbackDays) earlier nights (at least \(HealthMonitor.minBaselineDays) needed). A reading over \(HealthMonitor.staleAfterDays) days old is shown as stale, not as normal.")
-                        .font(.caption).foregroundStyle(StrandPalette.textTertiary)
+                }
+                .fixedSize(horizontal: false, vertical: true).padding(.leading, 4)
+                group("Outside your range", unusual, shown.day)
+                group(normal.count == all.count ? nil : "Within your range", normal, shown.day)
+                group("Can't be compared yet", unknown, shown.day)
+                Text("Your range comes from up to \(HealthMonitor.lookbackDays) earlier nights and needs at least \(HealthMonitor.minBaselineDays). It isn't a clinical normal range, and nothing here is a diagnosis. If you feel unwell, talk to a clinician.")
+                    .font(.caption).foregroundStyle(StrandPalette.textTertiary).padding(.leading, 4)
+                PhoneMore(title: "More about your heart", holds: "Activation through the day and a VO₂max estimate") {
                     PhoneActivationCard(facts: shown)
                     PhoneVO2Card(resting: nav.facts.restingHR(board, profile))
-                    Text("The Fitness Scale is in NOOP on your Mac. NOOP describes your measurements against your own history. Personal ranges aren't clinical normal ranges, and nothing here is a diagnosis. If you feel unwell, talk to a clinician.")
-                        .font(.caption).foregroundStyle(StrandPalette.textTertiary)
+                    Text("The Fitness Scale is in NOOP on your Mac.").font(.caption).foregroundStyle(StrandPalette.textTertiary).padding(.leading, 4)
                 }
-                .padding(16)
+                .padding(.top, 6)
             }
-            .background(PhoneBackdrop(tint: StrandPalette.recovery078))
-            .navigationTitle("Health").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .sheet(item: $detail) { PhoneMetricDetail(reading: $0) }
+            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
+        }
+        .background(PhoneBackdrop(tint: StrandPalette.recovery078))
+        .navigationTitle("Health").navigationBarTitleDisplayMode(.large)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { PhoneDayStepper(day: shown.day, oldest: board.index.oldest) } }
+        .sheet(item: $detail) { PhoneMetricDetail(reading: $0) }
+    }
+
+    /// Never an all-clear while a vital is missing: it then speaks only for the ones it has.
+    private func answer(_ unusual: Int, _ normal: Int) -> String {
+        if unusual > 0 { return unusual == 1 ? "One vital is outside your range" : "\(unusual) vitals are outside your range" }
+        if normal == 0 { return "Your personal ranges are still building" }
+        return normal == HealthMetric.allCases.count ? "All \(normal) vitals are within your range" : "\(normal) of \(HealthMetric.allCases.count) vitals are within your range"
+    }
+
+    @ViewBuilder private func group(_ title: String?, _ readings: [HealthMetricReading], _ day: String) -> some View {
+        if !readings.isEmpty {
+            PhoneSection(title: title) {
+                VStack(spacing: 0) {
+                    ForEach(readings) { r in
+                        if r.id != readings.first?.id { Divider() }
+                        Button { detail = r } label: { PhoneMonitorRow(reading: r, day: day) }.buttonStyle(PhonePressStyle())
+                            .accessibilityHint("Opens history and personal range")
+                    }
+                }
+                .phoneCard(padding: 12)
+            }
         }
     }
 }
 
 private struct PhoneMonitorRow: View {
     let reading: HealthMetricReading
+    let day: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let m = reading.metric, stacks = typeSize.phoneStacks
+        let layout = stacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+        HStack(spacing: 12) {
+            Image(systemName: reading.status.isUsable ? m.symbol : reading.status.symbol).font(.footnote.weight(.semibold)).foregroundStyle(reading.phoneTint)
+                .frame(width: 30, height: 30).background(reading.phoneTint.opacity(0.14), in: Circle()).dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            layout {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(m.title).font(.subheadline.weight(.semibold)).foregroundStyle(StrandPalette.textPrimary)
+                    Text(note).font(.footnote).foregroundStyle(StrandPalette.textSecondary)
+                }
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                if !stacks { Spacer(minLength: 4) }
+                (Text(reading.latest.map { m.text($0.value) } ?? "—").font(.title3.bold().monospacedDigit())
+                    .foregroundStyle(reading.latest == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
+                    + Text(reading.latest == nil ? "" : " \(m == .skinTemp ? "°C" : m == .respiratoryRate ? "br/min" : m.unit)").font(.footnote)
+                    .foregroundStyle(StrandPalette.textSecondary)).lineLimit(1).layoutPriority(1)
+            }
+            if stacks { Spacer(minLength: 0) }
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(StrandPalette.textTertiary)
+        }
+        .padding(.vertical, 9).frame(minHeight: 44).contentShape(Rectangle()).accessibilityElement(children: .combine)
+    }
+
+    /// The range, or why there is no comparison; and the night, when the value isn't from the one shown.
+    private var note: String {
+        let m = reading.metric
+        guard let l = reading.latest else {
+            return m == .skinTemp ? "The change from your baseline appears after \(SkinTemperature.reference.minPrior) nights" : "Nothing recorded yet"
+        }
+        let what = reading.status.isUsable ? "\(reading.status.isDeviation || m == .hrv ? reading.phoneStatus + " · " : "")\(reading.phoneRange ?? "")" : reading.phoneStatus
+        return l.day == day ? what : "\(what) · night to \(PhoneFormat.dayTitle(l.day))"
+    }
+}
+
+/// Night by night against the personal range. The newest night is the large dot.
+struct PhoneRangeChart: View {
+    let reading: HealthMetricReading
+    var last = 90
+
     var body: some View {
         let m = reading.metric
-        VStack(alignment: .leading, spacing: 6) {
-            PhoneCardHeader(title: m.title, symbol: m.symbol, tint: StrandPalette.textSecondary, opens: true)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(reading.latest.map { m.text($0.value) } ?? "—").font(.title.bold().monospacedDigit())
-                    .foregroundStyle(reading.latest == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
-                if reading.latest != nil { Text(m.unit).font(.footnote).foregroundStyle(StrandPalette.textTertiary) }
+        let pts = reading.history.suffix(last).compactMap { p in HighlightCalendar.date(p.day).map { (date: $0, value: p.value) } }
+        Chart {
+            if let b = reading.baseline, let f = pts.first?.date, let l = pts.last?.date {
+                RectangleMark(xStart: .value("From", f), xEnd: .value("To", l), yStart: .value("Low", b.low), yEnd: .value("High", b.high))
+                    .foregroundStyle(StrandPalette.statusPositive.opacity(0.14))
+                RuleMark(y: .value("Median", b.median)).foregroundStyle(StrandPalette.statusPositiveInk.opacity(0.6))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
             }
-            Label(reading.phoneStatus, systemImage: reading.status.symbol).font(.footnote.weight(.semibold)).foregroundStyle(reading.phoneTint)
-            Text(reading.latest.map { l in [l.day == PhoneDays.today ? "Last night" : "Night of \(PhoneFormat.dayTitle(l.day))", reading.phoneRange].compactMap { $0 }.joined(separator: " · ") }
-                 ?? (m == .skinTemp ? "Change appears after \(SkinTemperature.reference.minPrior) nights" : "Nothing recorded yet"))
-                .font(.caption).foregroundStyle(StrandPalette.textTertiary)
+            ForEach(pts, id: \.date) { p in
+                PointMark(x: .value("Night", p.date), y: .value(m.title, p.value)).foregroundStyle(StrandPalette.accent)
+                    .symbolSize(p.date == pts.last?.date ? 110 : 24)
+            }
         }
-        .phoneCard()
-        .accessibilityElement(children: .combine)
+        .chartYScale(domain: .automatic(includesZero: false))
+        .environment(\.timeZone, TimeZone(identifier: "UTC")!)   // days are UTC labels
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(m.title), last \(pts.count) nights" + (reading.baseline == nil ? "" : ", with your personal range shaded"))
     }
 }
 
@@ -95,7 +164,7 @@ struct PhoneMetricDetail: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(m.explanation).font(.subheadline).foregroundStyle(StrandPalette.textSecondary)
-                    if reading.history.count >= 2 { chart.frame(height: 220).phoneCard() }
+                    if reading.history.count >= 2 { PhoneRangeChart(reading: reading).frame(height: 220).phoneCard() }
                     VStack(spacing: 0) {
                         PhoneRow("Latest", reading.latest.map { "\(m.text($0.value)) \(m.unit)" })
                         PhoneRow("Night", reading.latest.map { $0.day == PhoneDays.today ? "Last night" : PhoneFormat.dayTitle($0.day) })
@@ -121,25 +190,6 @@ struct PhoneMetricDetail: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
-
-    private var chart: some View {
-        let m = reading.metric
-        let pts = reading.history.suffix(90).compactMap { p in HighlightCalendar.date(p.day).map { (date: $0, value: p.value) } }
-        return Chart {
-            if let b = reading.baseline, let f = pts.first?.date, let l = pts.last?.date {
-                RectangleMark(xStart: .value("From", f), xEnd: .value("To", l), yStart: .value("Low", b.low), yEnd: .value("High", b.high))
-                    .foregroundStyle(StrandPalette.statusPositive.opacity(0.14))
-                RuleMark(y: .value("Median", b.median)).foregroundStyle(StrandPalette.statusPositiveInk.opacity(0.6))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-            }
-            ForEach(pts, id: \.date) { p in
-                PointMark(x: .value("Night", p.date), y: .value(m.title, p.value)).foregroundStyle(StrandPalette.accent).symbolSize(18)
-            }
-        }
-        .chartYScale(domain: .automatic(includesZero: false))
-        .environment(\.timeZone, TimeZone(identifier: "UTC")!)   // days are UTC labels
-        .accessibilityLabel("\(m.title) history, \(pts.count) nights, with your personal range shaded")
-    }
 }
 
 /// Heart-rate activation of the day on screen, with time in each state.
@@ -160,7 +210,7 @@ private struct PhoneActivationCard: View {
                     }
                 }
                 .accessibilityHidden(true)
-                PhoneActivationLegend(showsUpcoming: facts.day == PhoneDays.today, totals: HRActivation.totals(bins))
+                PhoneActivationLegend(kinds: PhoneActivation.kinds(today: facts.day == PhoneDays.today), totals: HRActivation.totals(bins))
                 Text("Awake time is coloured by how far your heart rate is above resting (\(PhoneFormat.whole(rest.bpm)) bpm) towards your max (\(profile.hrMax) bpm). Movement, heat, caffeine and illness raise heart rate too, so this can't tell stress from activity.")
                     .font(.caption).foregroundStyle(StrandPalette.textTertiary)
             } else {

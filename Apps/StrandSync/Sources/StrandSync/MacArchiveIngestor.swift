@@ -36,6 +36,8 @@ public struct MacArchiveIngestor {
     public typealias RawSink = (_ lines: [String], _ batch: SyncBatch) throws -> Void
     let store: WhoopStore
     let rawSink: RawSink
+    /// Called with each batch archived for the first time.
+    public var onArchived: ((SyncBatch) -> Void)?
 
     public init(store: WhoopStore, rawSink: @escaping RawSink) {
         self.store = store; self.rawSink = rawSink
@@ -57,7 +59,9 @@ public struct MacArchiveIngestor {
                                                      digest: env.digest, deviceId: b.deviceId, streams: b.streams,
                                                      rrSeq: b.rrSeq.isEmpty ? nil : b.rrSeq, now: now)
         switch result {
-        case .committed(let row, _): return SyncReceipt(row, newlyArchived: true)
+        case .committed(let row, _):
+            onArchived?(b)
+            return SyncReceipt(row, newlyArchived: true)
         case .duplicate(let row): return SyncReceipt(row, newlyArchived: false)
         }
     }

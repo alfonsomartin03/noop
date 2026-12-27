@@ -202,7 +202,7 @@ Acceptance: crash before/after commit, receipt and deletion; full disks; long Ma
 - **Replace the Mac:** set up NOOP, restore your backup, turn on the receiver, and pair the phone again (forget the old Mac on the phone). The new archive counts as a different archive: the phone re-sends what it holds.
 - **Restore the iPhone from a backup:** NOOP data is not in iCloud or Finder backups, so the app starts empty and fetches its scores again from the Mac. Pair again if asked.
 - **Replace or reinstall the phone:** unsent data on the old phone is lost unless it syncs first. Sync, then pair the new phone (Forget the old one on the Mac). The strap must be paired to the new phone.
-- **Reset trust:** forget the device on both sides (Mac: Settings ▸ iPhone sync ▸ Forget; phone: swipe the Mac in Settings), then pair again with the code.
+- **Reset trust:** forget the device on both sides (Mac: Settings ▸ iPhone sync ▸ Forget; phone: Settings ▸ Your Mac ▸ Forget this Mac), then pair again with the code.
 - **Return to Mac collection:** sync the phone, stop collecting on it, turn off companion mode on the Mac, and pair the strap with the Mac again. Neither device takes over the strap on its own.
 
 ## Future extension: personal API gateways

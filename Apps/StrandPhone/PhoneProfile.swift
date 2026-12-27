@@ -1,50 +1,52 @@
 import StrandAnalytics
 import StrandDesign
+import StrandSync
 import SwiftUI
+
+extension ProfileStore {
+    /// What scores need and nobody entered yet.
+    var phoneMissing: [String] {
+        [sleepNeedAge == nil ? "age" : nil, enteredSex == nil ? "sex" : nil, enteredWeightKg == nil ? "weight" : nil,
+         enteredHeightCm == nil ? "height" : nil].compactMap { $0 }
+    }
+    static let phoneSexes = [(name: "Male", tag: "male"), (name: "Female", tag: "female"), (name: "Non-binary", tag: "nonbinary")]
+}
 
 /// The numbers the scores depend on, in the Mac's words (Settings ▸ Profile). Either device may edit them; the newest edit
 /// wins at the next sync. Pushed from Settings.
 struct PhoneProfileView: View {
     @EnvironmentObject private var profile: ProfileStore
 
-    /// What the scores assume because it was never entered.
-    private var assumed: [String] {
-        [profile.sleepNeedAge == nil ? "age \(profile.age)" : nil,
-         profile.enteredSex == nil ? Self.sexes.first { $0.tag == profile.sex }?.name.lowercased() : nil,
-         profile.enteredWeightKg == nil ? "\(weight) kg" : nil,
-         profile.enteredHeightCm == nil ? "\(height) cm" : nil].compactMap { $0 }
-    }
-    private var weight: String { profile.weightKg.formatted(.number.precision(.fractionLength(1))) }
-    private var height: String { profile.heightCm.formatted(.number.precision(.fractionLength(0))) }
-    private static let sexes = [(name: "Male", tag: "male"), (name: "Female", tag: "female"), (name: "Non-binary", tag: "nonbinary")]
-
     var body: some View {
+        let missing = profile.phoneMissing
         Form {
-            if !assumed.isEmpty {
-                Section {
-                    Label("You haven't entered everything. Until you do, your scores assume \(assumed.formatted(.list(type: .and))).\(profile.sleepNeedAge == nil ? " Sleep need isn't estimated without your age." : "")",
-                          systemImage: "person.fill.questionmark").font(.footnote)
-                    Button("These are right for me", action: confirm)
-                }
-            }
             Section {
                 ageRows
-                Picker("Sex", selection: $profile.sex) { ForEach(Self.sexes, id: \.tag) { Text($0.name).tag($0.tag) } }
-                Stepper(value: $profile.weightKg, in: 30...250, step: 0.5) { LabeledContent("Weight", value: "\(weight) kg") }
-                Stepper(value: $profile.heightCm, in: 120...230, step: 1) { LabeledContent("Height", value: "\(height) cm") }
+                Picker("Sex", selection: Binding(get: { profile.enteredSex }, set: { if let s = $0 { profile.sex = s } })) {
+                    if profile.enteredSex == nil { Text("Choose").tag(String?.none) }
+                    ForEach(ProfileStore.phoneSexes, id: \.tag) { Text($0.name).tag(String?.some($0.tag)) }
+                }
+                PhoneSavedNumber(label: "Weight", unit: "kg", kind: .weight, value: profile.enteredWeightKg, assumed: profile.weightKg) { profile.weightKg = $0 }
+                PhoneSavedNumber(label: "Height", unit: "cm", kind: .height, value: profile.enteredHeightCm, assumed: profile.heightCm) { profile.heightCm = $0 }
+                if missing.contains(where: { $0 != "sex" }) { Button("The grey values are right", action: confirm) }
             } header: { Text("Body") } footer: {
-                Text("These power heart-rate zones, calorie estimates and recovery baselines. A change reaches your Mac with the next sync.")
+                Text(missing.isEmpty ? "Your scores use these. A change reaches your Mac with the next sync."
+                     : "Your scores need these. Until you enter them, they assume \(assumed)\(profile.sleepNeedAge == nil ? ", and your sleep need isn't estimated" : "").")
             }
             Section {
                 Stepper(value: Binding(get: { profile.hrMax }, set: { profile.hrMaxOverride = $0 }), in: 100...230) {
                     LabeledContent("Max heart rate", value: "\(profile.hrMax) bpm")
                 }
                 if profile.hrMaxOverride > 0 { Button("Use estimate") { profile.hrMaxOverride = 0 } }
-            } footer: { Text(profile.hrMaxOverride > 0 ? "Set by you" : "Estimated from age (Tanaka)") }
-            PhoneZoneSection(profile: profile)
+                NavigationLink {
+                    Form { PhoneZoneSection(profile: profile) }.navigationTitle("Heart-rate zones").navigationBarTitleDisplayMode(.inline)
+                } label: { LabeledContent("Heart-rate zones", value: profile.zoneScheme.isCustom ? "Custom" : "Automatic") }
+            } header: { Text("Heart rate") } footer: {
+                Text(profile.hrMaxOverride > 0 ? "Max heart rate set by you." : "Max heart rate is estimated from your age. Change it only if you measured it.")
+            }
         }
-        .navigationTitle("Profile")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Profile").navigationBarTitleDisplayMode(.inline)
+        .modifier(PhoneKeyboardDone())
     }
 
     @ViewBuilder private var ageRows: some View {
@@ -53,18 +55,69 @@ struct PhoneProfileView: View {
             LabeledContent("Age", value: "\(profile.age) years")
             Button("Remove birth date") { profile.birthDate = nil }
         } else {
-            Stepper(value: $profile.age, in: 13...100) { LabeledContent("Age", value: "\(profile.age) years") }
-            Button("Add birth date") { profile.birthDate = Calendar.current.date(byAdding: .year, value: -profile.age, to: Date()) }
+            PhoneSavedNumber(label: "Age", unit: "years", kind: .age, value: profile.sleepNeedAge.map(Double.init), assumed: Double(profile.age)) { profile.age = Int($0) }
+            Button("Use birth date instead") { profile.birthDate = Calendar.current.date(byAdding: .year, value: -profile.age, to: Date()) }
         }
     }
 
-    /// Setting a value marks it as entered, also when it stays the same.
+    private var assumed: String {
+        let sex = profile.enteredSex == nil ? ProfileStore.phoneSexes.first { $0.tag == profile.sex }?.name.lowercased() : nil
+        return [profile.phoneMissing == ["sex"] ? nil : "the grey values", sex].compactMap { $0 }.joined(separator: " and ")
+    }
+
+    /// The grey numbers, not the sex: that one isn't shown as a value. Setting a value marks it as entered, also when it stays the same.
     private func confirm() {
         if profile.sleepNeedAge == nil { let v = profile.age; profile.age = v }
-        if profile.enteredSex == nil { let v = profile.sex; profile.sex = v }
         if profile.enteredWeightKg == nil { let v = profile.weightKg; profile.weightKg = v }
         if profile.enteredHeightCm == nil { let v = profile.heightCm; profile.heightCm = v }
     }
+}
+
+/// A number to type: name, field, unit; says the range once what is typed can't be right.
+struct PhoneNumberField: View {
+    let label: String, unit: String, kind: BodyValue
+    @Binding var text: String
+    var prompt = "–"
+    /// While typing, "17" isn't wrong yet.
+    @FocusState private var typing: Bool
+    var ended: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(label)
+                TextField(label, text: $text, prompt: Text(prompt)).multilineTextAlignment(.trailing).monospacedDigit()
+                    .keyboardType(kind == .weight ? .decimalPad : .numberPad).focused($typing).frame(minWidth: 50)
+                    .accessibilityLabel("\(label), \(unit)")
+                Text(unit).foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            .contentShape(Rectangle()).onTapGesture { typing = true }
+            if !typing, !text.isEmpty, kind.parse(text) == nil {
+                Text("Enter \(Int(kind.range.lowerBound)) to \(Int(kind.range.upperBound)) \(unit).").font(.footnote).foregroundStyle(StrandPalette.statusCriticalInk)
+            }
+        }
+        .frame(minHeight: 32)
+        .onChange(of: typing) { _, on in if !on { ended() } }
+        .onDisappear { if typing { ended() } }
+    }
+}
+
+/// A profile value: saved when the field is left, since half of "178" is a number too.
+private struct PhoneSavedNumber: View {
+    let label: String, unit: String, kind: BodyValue
+    let value: Double?, assumed: Double
+    let save: (Double) -> Void
+    @State private var text = ""
+
+    var body: some View {
+        PhoneNumberField(label: label, unit: unit, kind: kind, text: $text, prompt: Self.text(assumed)) {
+            if let v = kind.parse(text), v != value { save(v) } else if text.isEmpty { text = value.map(Self.text) ?? "" }
+        }
+        .onAppear { text = value.map(Self.text) ?? "" }
+        .onChange(of: value) { _, v in text = v.map(Self.text) ?? "" }
+    }
+
+    static func text(_ v: Double) -> String { v.formatted(.number.precision(.fractionLength(0...1)).grouping(.never)) }
 }
 
 /// Automatic %HRmax bands, or five cutoffs of the wearer's own; saved only as a valid set.
@@ -102,7 +155,7 @@ private struct PhoneZoneSection: View {
             } else if profile.zoneScheme.isCustom {
                 Button("Edit") { draft = saved }
             }
-        } header: { Text("Heart-rate zones") } footer: {
+        } footer: {
             Text("Used for zone colours and zone time. Strain, load and sleep need always use the bands from max heart rate.")
         }
     }

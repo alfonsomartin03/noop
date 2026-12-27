@@ -63,6 +63,16 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(rr.count, 2, "same-second beats survive the transfer")
     }
 
+    func testABatchIsReportedOnceWithItsOwnReadings() async throws {
+        let store = try await WhoopStore.inMemory(); var newest: [Int?] = []
+        try await store.insert(Streams(hr: [HRSample(ts: 900, bpm: 70)]), deviceId: "my-whoop")   // the Mac's own, newer
+        var mac = ingestor(store, Sink())
+        mac.onArchived = { newest.append($0.streams.hr.map(\.ts).max()) }
+        let data = try SyncEnvelope.seal(batch()).encoded()
+        _ = try await mac.ingest(data); _ = try await mac.ingest(data)
+        XCTAssertEqual(newest, [100])
+    }
+
     func testReplayAfterLostReplyAnswersWithoutWriting() async throws {
         let store = try await WhoopStore.inMemory(); let sink = Sink()
         let data = try SyncEnvelope.seal(batch(undecoded: ["u"])).encoded()

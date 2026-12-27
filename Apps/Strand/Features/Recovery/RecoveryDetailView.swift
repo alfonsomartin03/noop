@@ -71,7 +71,7 @@ struct RecoveryDetailView: View {
                         .font(.system(size: 28, weight: .bold)).foregroundStyle(StrandPalette.scoreInk(tint))
                     Text(summary(d)).font(.system(size: 14)).foregroundStyle(StrandPalette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(official ? "WHOOP score" : "NOOP estimate · weighs HRV ~60%, resting HR ~20%, sleep ~15%, breathing ~5%")
+                    Text(official ? "WHOOP score" : "NOOP estimate · weighs HRV ~92%, resting HR ~4%, sleep efficiency ~3%")
                         .font(.system(size: 11)).foregroundStyle(StrandPalette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

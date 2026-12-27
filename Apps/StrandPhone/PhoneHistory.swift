@@ -23,7 +23,7 @@ struct PhoneDayList: View {
                 }
                 ForEach(index.days.reversed(), id: \.day) { s in
                     Divider()
-                    Button { nav.pick(s.day); nav.tab = .today } label: { row(s) }.buttonStyle(PhonePressStyle())
+                    Button { nav.openDay(s.day) } label: { row(s) }.buttonStyle(PhonePressStyle())
                 }
             }
             .phoneCard(padding: 12)

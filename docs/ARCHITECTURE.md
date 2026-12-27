@@ -30,13 +30,24 @@ AlarmController → AlarmPlanner / SmartWakeDecider → AlarmDeliveryTransaction
 | Package | Responsibility | Depends on |
 | --- | --- | --- |
 | `WhoopProtocol` | Frame verification/reassembly, 4.0/5.0 device families, packet/stream decoding, 5.0 messages, charging model, ops counters, bundled schema | — |
-| `WhoopStore` | Actor over GRDB: migrations (schema v26), source streams, sync receipts, phone outbox and its 10-day retention (`PhoneDayStore`), returned score summaries, derived rows, provenance, training logs, alarm history, check-ins | WhoopProtocol, GRDB |
+| `WhoopStore` | Actor over GRDB: migrations (schema v27), source streams, sync receipts, phone outbox and its 10-day retention (`PhoneDayStore`), returned score summaries, derived rows, provenance, training logs, alarm history, check-ins | WhoopProtocol, GRDB |
 | `StrandAnalytics` | HRV, sleep staging/sessions, recovery, load/strain, workouts, causal baselines/replay, incremental scoring, alarms, health models | WhoopProtocol, WhoopStore |
 | `StrandImport` | WHOOP CSV export (ZIP or folder) parsing | WhoopProtocol, WhoopStore, ZIPFoundation |
 | `StrandDesign` | Palette, typography, motion, cards, charts, charging illustration, zone spectrum | — |
 | `StrandSync` | Phone → Mac batch envelope (version, digest), Mac archive ingest and receipts, phone outbox sync pass with the archive check (#77), scoring handoff, encrypted local-network session with code-confirmed pairing and Keychain trust (#79) | WhoopProtocol, WhoopStore |
 
-The phone's screens live in `Apps/StrandPhone`: `PhoneRoot` (tabs, `PhoneNav` with the shared selected day), `PhoneToday` (score rings first, then details), `PhonePages` (Recovery, Sleep, Strain), `PhoneTrends`, `PhoneHealth`, `PhoneWorkouts` and `PhoneLive`. `PhoneScoring` runs the scorer, `PhoneServices` connects strap, scoring, sync and alarms, and `PhoneDiagnostics` holds the event log and health checks. Pages read one prebuilt `ScoreIndex` from `PhoneScoreboard`; sync, strap and alarm status are observed only by the small views that show them, so a download doesn't redraw the scores.
+The phone's screens live in `Apps/StrandPhone`: `PhoneRoot` (the Today and Trends tabs, `PhoneNav` with the shared selected day and the pages open over Today), `PhoneToday` (one page, its order below; each number once, and status only a quiet line until something needs attention), `PhonePages` (Recovery, Sleep and Strain, pushed on Today by `PhoneNav.open`; each tells the answer, what shaped it, the evidence and one next step, with other numbers behind `PhoneMore`; Sleep holds Tonight and puts it first in the evening and at night, by `TodayOrder`'s moment), `PhoneTrends` (the last five days against the five before, bars that open a day, all workouts under Strain), `PhoneHealth` (pushed on Today too), `PhoneWorkouts` and `PhoneLive`. The rules behind the wording (`TrendShift`, `RecoveryGap`, `SleepBrief`) are in StrandSync's `DayStory`, tested by `DayStoryTests`. `PhoneSettings` lists Strap, Alarms, Profile, Your Mac, Notifications and Help, each with its state; storage, the Mac address and Diagnostics are under Help. `PhoneSetup` is the first run: `PhoneSetupGate` shows it in place of the tabs, only to someone with neither a strap choice nor scores, and resumes at the saved step (`noop.setup.step`, `noop.setup.done`). What these screens decide is in `StrandSync/PhoneSetupRules` with tests. `PhoneScoring` runs the scorer, `PhoneServices` connects strap, scoring, sync and alarms, and `PhoneDiagnostics` holds the event log and health checks. Pages read one prebuilt `ScoreIndex` from `PhoneScoreboard`; sync, strap and alarm status are observed only by the small views that show them, so a download doesn't redraw the scores.
+
+Today's order comes from `TodayOrder` (StrandAnalytics, pure, `TodayOrderTests`, which also lists its constants), fed by `PhoneTodayWatcher`. The parts of the day follow the wearer's usual bed and wake times, tonight's recommended bedtime, this night's alarm and the sleep actually recorded; 23:00 to 07:00 stands in until 5 nights or an alarm are known.
+
+| Moment | From | Under the scores |
+| --- | --- | --- |
+| Morning | 1 h before the alarm or usual wake time, until 3 h after waking | alarm (while one is ahead or was stopped within the hour), the night in one line, stress, heart rate, workouts, else the alarm card |
+| Day | then | stress, heart rate, workouts, Tonight and alarm |
+| Evening, night | 3 h before bedtime | Tonight and alarm, stress, heart rate, workouts |
+| Past day | any time | health, stress, heart rate, workouts; no "now" cards |
+
+A ringing alarm and a strap problem stand above the scores. High body stress, a workout without a type that ended within 4 hours, unusual vitals and a sync problem move up under them, in this order; without a reason to, Health and the Mac are quiet lines at the end. The order is decided when Today appears, NOOP returns to the screen, the day changes or one of these states changes, not on a timer, and on iOS 18 it waits for a scroll to end. A day picked before midnight gives way to today.
 
 Manifests declare macOS 13 and iOS 17. The `StrandPhone` target shares the Mac’s Bluetooth and collection sources.
 
@@ -70,4 +81,4 @@ Rules: add migrations, never edit applied ones; keep missing, unknown, partial a
 - Perceived effort, strength volume and HR load are separate quantities; activity detection does not establish a sport.
 - Algorithm versions are part of the scoring key; changing one re-scores affected days.
 
-Evidence and method notes: [MEASUREMENT_VALIDITY](MEASUREMENT_VALIDITY.md), [SLEEP_SESSIONS](SLEEP_SESSIONS.md), [NAP_DETECTION](NAP_DETECTION.md), [HEALTH_MODELS](HEALTH_MODELS.md); protocol evidence in [reverse-engineering](reverse-engineering/README.md).
+Evidence and method notes: [MEASUREMENT_VALIDITY](MEASUREMENT_VALIDITY.md), [STRESS](STRESS.md), [SLEEP_SESSIONS](SLEEP_SESSIONS.md), [NAP_DETECTION](NAP_DETECTION.md), [HEALTH_MODELS](HEALTH_MODELS.md); protocol evidence in [reverse-engineering](reverse-engineering/README.md).

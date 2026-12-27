@@ -10,10 +10,14 @@ import StrandSync
 /// re-scoring. Nothing listens unless the user turned the receiver on.
 @MainActor
 final class MacSyncService: ObservableObject {
+    /// Running now. `wantsReceiving` is the user's choice, which a failed start never changes.
     @Published private(set) var receiving = false
+    @Published private(set) var wantsReceiving: Bool
     @Published private(set) var status = "Off"
     @Published private(set) var port: UInt16?
     @Published private(set) var phones: [TrustedPeer] = []
+    /// The pairing keys can't be read, so `phones` may be incomplete. Nothing was forgotten.
+    @Published private(set) var trustProblem: String?
     @Published private(set) var lastUpload: Date?
     /// The newest heart rate this Mac holds.
     @Published private(set) var newestReading: Date?
@@ -21,13 +25,20 @@ final class MacSyncService: ObservableObject {
     @Published var pairingCode: String?
     @Published private(set) var pairingOpenUntil: Date?
     /// Companion mode (#78): the iPhone collects; this Mac sends nothing to the strap.
-    @Published private(set) var companionMode = CompanionMode.isOn
+    @Published private(set) var companionMode: Bool
+    /// A paired phone uses the strap while this Mac would too: offer companion mode. Never switched on by itself, because
+    /// the user may have turned it off on purpose.
+    @Published private(set) var phoneHoldsStrap = false
+    /// Set by AppModel: this Mac is connected to the strap.
+    var strapConnected: () -> Bool = { false }
     /// Set by AppModel: switches the strap link off/on.
     var applyCompanionMode: ((Bool) -> Void)?
     /// Set by AppModel: shows the iPhone's alarms here and answers with this Mac's.
     var takeAlarms: ((AlarmShare) -> AlarmShareReply)?
     /// Set by AppModel: adopts the iPhone's profile when it is newer and answers with this Mac's.
     var takeProfile: ((ScoringProfile) -> ScoringProfile?)?
+    /// Set by AppModel: the iPhone classified a workout.
+    var onLabels: (() -> Void)?
     /// Set by AppModel: the iPhone's alarm history was saved.
     var onAlarmHistory: (() -> Void)?
     /// Set by AppModel: called when a phone is paired (to build the detail it will ask for).
@@ -36,9 +47,10 @@ final class MacSyncService: ObservableObject {
     static let receivingKey = "noop.sync.receiving"
     /// Set by a backup import; consumed at the next launch to bump the archive generation (#81).
     static let restoredKey = "noop.sync.archiveRestored"
-    /// Fixture launches keep their keys apart from the real app's.
-    private let trust = KeychainTrustStore(service: LaunchMode.fixtureStore == nil ? "com.noopapp.noop.sync"
-                                                                                    : "com.noopapp.noop.sync.fixture")
+    private let trust: TrustStore
+    private let defaults: UserDefaults
+    private let listenPort: UInt16
+    private let serviceType: String?
     /// Fixture only (`-noop.fixture.syncPair YES`): receiver on, pairing open, codes accepted and printed.
     private var fixtureAutoPair = false
     private let storeProvider: () async -> WhoopStore?
@@ -46,8 +58,6 @@ final class MacSyncService: ObservableObject {
     private var listener: MacSyncListener?
     private var endpoint: MacSyncEndpoint?
     private var starting = false
-    /// The user's choice, kept while a failed receiver waits to start again.
-    private var wanted = false
     /// Keeps this Mac awake while a phone is connected (it stays connected until it has its scores).
     private var awake: NSObjectProtocol?
     private var phonesConnected = 0
@@ -55,10 +65,33 @@ final class MacSyncService: ObservableObject {
     var onScoresWanted: (() -> Void)?
     private var decision: CheckedContinuation<Bool, Never>?
 
-    init(store: @escaping () async -> WhoopStore?, onDataReceived: @escaping () -> Void) {
+    init(store: @escaping () async -> WhoopStore?, defaults: UserDefaults = LaunchMode.syncSettings,
+         trust: TrustStore = MacSyncService.standardTrust(), port: UInt16 = MacSyncService.standardPort(),
+         serviceType: String? = LaunchMode.fixtureStore == nil ? MacDiscovery.serviceType : nil,
+         onDataReceived: @escaping () -> Void) {
         storeProvider = store
+        self.defaults = defaults; self.trust = trust; listenPort = port; self.serviceType = serviceType
         self.onDataReceived = onDataReceived
-        phones = (try? trust.peers()) ?? []
+        companionMode = CompanionMode.stored(defaults)
+        wantsReceiving = defaults.bool(forKey: Self.receivingKey)
+        try? readPhones()
+    }
+
+    /// Fixture launches and test hosts keep their keys apart from the real app's.
+    nonisolated static func standardTrust() -> TrustStore {
+        KeychainTrustStore(service: LaunchMode.testHost ? "com.noopapp.noop.sync.testhost"
+                           : LaunchMode.fixtureStore != nil ? "com.noopapp.noop.sync.fixture" : "com.noopapp.noop.sync")
+    }
+
+    /// Fixture launches can take another port (`-noop.fixture.syncPort 47801`) while the real app runs.
+    nonisolated static func standardPort() -> UInt16 {
+        let other = LaunchMode.fixtureStore == nil ? 0 : UserDefaults.standard.integer(forKey: "noop.fixture.syncPort")
+        return UInt16(exactly: other).flatMap { $0 == 0 ? nil : $0 } ?? MacSyncListener.defaultPort
+    }
+
+    /// A failed read keeps the list as it was.
+    private func readPhones() throws {
+        do { phones = try trust.peers(); trustProblem = nil } catch { trustProblem = error.localizedDescription; throw error }
     }
 
     /// Restores the user's last choice (never in fixture or test launches).
@@ -71,13 +104,13 @@ final class MacSyncService: ObservableObject {
             #endif
             return
         }
-        guard UserDefaults.standard.bool(forKey: Self.receivingKey) else { return }
+        guard wantsReceiving else { return }
         Task { await setReceiving(true) }
     }
 
     func setReceiving(_ on: Bool) async {
-        if LaunchMode.fixtureStore == nil { UserDefaults.standard.set(on, forKey: Self.receivingKey) }
-        wanted = on
+        defaults.set(on, forKey: Self.receivingKey)
+        wantsReceiving = on
         if !on {
             phonesConnected = 0; defer { keepAwakeIfNeeded() }
             listener?.stop(); listener = nil; endpoint = nil
@@ -87,18 +120,25 @@ final class MacSyncService: ObservableObject {
         }
         guard listener == nil, !starting else { return }
         starting = true; defer { starting = false }
+        status = "Starting…"
         do {
-            guard let store = await storeProvider() else { status = "Store unavailable"; return }
+            guard let store = await storeProvider() else { status = "Store unavailable. Trying again."; startAgain(after: 30); return }
             // A restored archive must not answer under its old identity, not even once: new generation first (#81).
-            if LaunchMode.fixtureStore == nil, UserDefaults.standard.bool(forKey: Self.restoredKey) {
+            if defaults.bool(forKey: Self.restoredKey) {
                 try await store.bumpSyncArchiveGeneration()
-                UserDefaults.standard.set(false, forKey: Self.restoredKey)
+                defaults.set(false, forKey: Self.restoredKey)
             }
             // Fixture uploads never reach the real undecoded archive.
             let archive = try LaunchMode.fixtureStore.map {
                 RawHistoryArchive(directory: URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent("undecoded-history"))
             } ?? RawHistoryArchive.standard()
-            let ingestor = MacArchiveIngestor(store: store) { lines, _ in try archive.appendLines(lines) }
+            // Without its pairing keys this Mac could only turn paired phones away.
+            try readPhones()
+            var ingestor = MacArchiveIngestor(store: store) { lines, _ in try archive.appendLines(lines) }
+            ingestor.onArchived = { [weak self] batch in
+                guard let newest = batch.streams.hr.map(\.ts).max() else { return }
+                Task { @MainActor in self?.noteUpload(newest: newest) }
+            }
             let ep = MacSyncEndpoint(identity: try trust.identity(), trust: trust, ingestor: ingestor,
                                      macName: Host.current().localizedName ?? "Mac") { [weak self] code in
                 await self?.askUser(code) ?? false
@@ -113,6 +153,7 @@ final class MacSyncService: ObservableObject {
                 guard let mine = await self?.takeProfile?(theirs) else { throw ChannelError.closed }
                 return mine
             }
+            ep.onLabels = { [weak self] in Task { @MainActor in self?.onLabels?() } }
             // The iPhone travels with the wearer: its zone changes date their days even when this Mac stays home.
             // `ZoneTimeline` announces a change, and AppModel re-scores. Fixture launches must not touch the real log.
             if LaunchMode.fixtureStore == nil {
@@ -143,14 +184,11 @@ final class MacSyncService: ObservableObject {
             }
             ep.onPaired = { [weak self] _ in
                 Task { @MainActor in
-                    self?.phones = (try? self?.trust.peers()) ?? []; self?.pairingOpenUntil = nil
+                    try? self?.readPhones(); self?.pairingOpenUntil = nil
                     self?.onPhonePaired?()
                 }
             }
-            // Fixture launches can take another port (`-noop.fixture.syncPort 47801`) while the real app runs.
-            let other = LaunchMode.fixtureStore == nil ? nil : UInt16(exactly: UserDefaults.standard.integer(forKey: "noop.fixture.syncPort"))
-            let port = other.flatMap { $0 == 0 ? nil : $0 } ?? MacSyncListener.defaultPort
-            let l = MacSyncListener(endpoint: ep, port: port, serviceType: LaunchMode.fixtureStore == nil ? MacDiscovery.serviceType : nil)
+            let l = MacSyncListener(endpoint: ep, port: listenPort, serviceType: serviceType)
             l.onFailed = { [weak self, weak l] error in
                 Task { @MainActor in
                     guard let self, let l, self.listener === l else { return }
@@ -162,13 +200,17 @@ final class MacSyncService: ObservableObject {
                 }
             }
             self.port = try await l.start()
-            guard wanted else { l.stop(); self.port = nil; return }   // switched off meanwhile
+            guard wantsReceiving else { l.stop(); self.port = nil; return }   // switched off meanwhile
             listener = l; endpoint = ep
             receiving = true; status = "Receiving"
         } catch {
             // Keep the user's choice: a busy port (another copy of NOOP) must not switch receiving off for good.
             status = "Could not start: \(error.localizedDescription)"
-            startAgain(after: 30)
+            // Reading the Keychain again would raise macOS's question again: leave that to the user ("Try again"). A locked
+            // Keychain asked nothing, so that one is tried again.
+            if let e = error as? KeychainTrustStore.KeychainError, e.status != errSecInteractionNotAllowed {
+                trustProblem = e.localizedDescription
+            } else { startAgain(after: 30) }
         }
     }
 
@@ -179,7 +221,7 @@ final class MacSyncService: ObservableObject {
     private func startAgain(after seconds: Double) {
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
-            guard let self, self.wanted, self.listener == nil else { return }
+            guard let self, self.wantsReceiving, self.listener == nil else { return }
             await self.setReceiving(true)
         }
     }
@@ -214,26 +256,46 @@ final class MacSyncService: ObservableObject {
     }
 
     func setCompanionMode(_ on: Bool) {
+        CompanionMode.set(on, defaults)
         applyCompanionMode?(on)
-        companionMode = CompanionMode.isOn
+        companionMode = CompanionMode.stored(defaults)
+        phoneHoldsStrap = false
+    }
+
+    /// The phone says whether it collects. An older one doesn't: it runs the alarms it took over only while it does.
+    func note(_ share: AlarmShare) {
+        if share.collecting == false { phoneHoldsStrap = false }
+        else if share.collecting ?? share.adopted, !companionMode, !strapConnected() { phoneHoldsStrap = true }
+    }
+
+    /// The phone sent readings of its own from the last half hour, and this Mac isn't on the strap.
+    func noteUpload(newest: Int, now: Date = Date()) {
+        guard !companionMode, !strapConnected(), now.timeIntervalSince1970 - Double(newest) < 1800 else { return }
+        phoneHoldsStrap = true
+    }
+
+    /// This Mac reached the strap itself, so the phone doesn't hold it.
+    func strapReached() { if phoneHoldsStrap { phoneHoldsStrap = false } }
+
+    /// After the user allowed Keychain access.
+    func retry() async {
+        guard (try? readPhones()) != nil, wantsReceiving else { return }
+        await setReceiving(true)
     }
 
     private func alarmReply(_ share: AlarmShare) -> AlarmShareReply? {
         if !share.history.isEmpty { onAlarmHistory?() }
+        note(share)
         return takeAlarms?(share)
     }
 
     func forget(_ peer: TrustedPeer) {
-        try? trust.revoke(publicKey: peer.publicKey)
+        do { try trust.revoke(publicKey: peer.publicKey) } catch { trustProblem = error.localizedDescription; return }
         ZoneTimeline.shared.stopFollowing(origin: Self.zoneOrigin(peer.publicKey))
-        phones = (try? trust.peers()) ?? []
+        try? readPhones()
     }
 
     nonisolated private static func zoneOrigin(_ key: Data) -> String { "phone:" + DeviceIdentity.fingerprint(key) }
-
-    var fingerprint: String {
-        (try? trust.identity()).map { DeviceIdentity.fingerprint($0.publicKey) } ?? "–"
-    }
 
     private func askUser(_ code: String) async -> Bool {
         #if DEBUG || NOOP_DIAGNOSTICS

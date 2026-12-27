@@ -5,6 +5,7 @@ import WhoopStore
 /// #78: companion mode switches the Mac's strap link off; undecoded history reaches the phone's outbox whole and once.
 @MainActor
 final class PhoneCollectionTests: XCTestCase {
+    /// `CompanionMode.set` writes to the test host's own suite here, never to the installed app's settings.
     override func tearDown() { CompanionMode.set(false) }
 
     func testCompanionModeTurnsTheMacsStrapLinkOff() {

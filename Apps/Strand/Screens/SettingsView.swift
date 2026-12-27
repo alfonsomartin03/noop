@@ -47,8 +47,6 @@ struct SettingsView: View {
     /// A section to scroll to on arrival (e.g. `zone-editor` from Strain's zone card).
     var anchor: String? = nil
 
-    @AppStorage(CompanionMode.key) private var companionMode = false
-
     /// Settings read best as one calm column; wider windows leave the rest as margin.
     static let columnWidth: CGFloat = 780
 
@@ -58,7 +56,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 32) {
                 switch page {
                 case .strap:
-                    if companionMode {
+                    if model.sync.companionMode {
                         StrandNotice(symbol: "iphone", title: "Your iPhone controls the strap",
                                      message: "Connection, battery alerts, alarms and heart-rate broadcast are in NOOP on your iPhone. To control the strap from this Mac again, turn off companion mode in Sync & data and pair the strap with this Mac.")
                             .id("strap")
@@ -403,7 +401,7 @@ private struct IPhoneSyncSection: View {
                         subtitle: "A paired iPhone can collect from your strap and send the data to this Mac, which keeps all of it. Both devices calculate the same scores. Works on your local network only.",
                         footer: "Data from the iPhone travels encrypted and only to phones you paired here. The iPhone keeps 10 days and deletes older data only after this Mac has confirmed it, so this Mac then holds the only copy: keep a backup (Settings ▸ Sync & data). After restoring a backup, the iPhone sends again whatever it still has.") {
             SettingsRow(title: "Receive from iPhone", detail: detail) {
-                Toggle("", isOn: Binding(get: { sync.receiving }, set: { on in Task { await sync.setReceiving(on) } }))
+                Toggle("", isOn: Binding(get: { sync.wantsReceiving }, set: { on in Task { await sync.setReceiving(on) } }))
                     .labelsHidden().toggleStyle(.switch)
             }
             if sync.receiving {
@@ -412,6 +410,22 @@ private struct IPhoneSyncSection: View {
                     Button(sync.pairingOpenUntil == nil ? "Pair iPhone" : "Waiting…") { sync.openPairing() }
                         .buttonStyle(.strandSecondary)
                         .disabled(sync.pairingOpenUntil != nil)
+                }
+            }
+            if let problem = sync.trustProblem {
+                SettingsDivider()
+                SettingsRow(title: "Paired iPhones can't be read",
+                            detail: "Your pairings are kept, but \(problem). After an update macOS can ask once per key: choose Always Allow.",
+                            detailTone: StrandPalette.statusWarningInk) {
+                    Button("Try again") { Task { await sync.retry() } }.buttonStyle(.strandSecondary)
+                }
+            }
+            if sync.phoneHoldsStrap {
+                SettingsDivider()
+                SettingsRow(title: "Your iPhone is using the strap",
+                            detail: "This Mac still looks for it and rings its own alarms. The strap talks to one device at a time, so turn on companion mode to leave it to the iPhone.",
+                            detailTone: StrandPalette.statusWarningInk) {
+                    Button("Turn on") { sync.setCompanionMode(true) }.buttonStyle(.strandSecondary)
                 }
             }
             SettingsDivider()

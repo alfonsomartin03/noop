@@ -16,6 +16,7 @@ struct PhoneApp: App {
                 .environmentObject(services.sync).environmentObject(services.sync.board)
                 .environmentObject(services.collector).environmentObject(services.alarms)
                 .environmentObject(services.scoring).environmentObject(services.profile)
+                .environmentObject(services.stress)
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
                     ZoneTimeline.shared.refreshFromSystem(); ZoneTimeline.companion.refreshFromSystem()
                     Task { await services.sync.load() }
@@ -63,6 +64,18 @@ final class PhoneScoreboard: ObservableObject {
         if i != index { index = i }
         if nights != baseline { baseline = nights }
         if !loaded { loaded = true }
+    }
+
+    /// Set by PhoneServices: stores a workout's activity type. Not used in the demo, where a change lasts until the app ends.
+    var saveActivity: ((ActivityType, WorkoutSummary) async -> Bool)?
+
+    /// Shows the new type at once, then stores it. False when it couldn't be stored.
+    func setActivity(_ type: ActivityType, for w: WorkoutSummary, day: String) async -> Bool {
+        show(days: days.map { d in
+            d.summary.day == day ? d.namingWorkouts { $0.startTs == w.startTs ? type.displayName : $0.sport } : d
+        }, baseline: baseline)
+        if PhoneOffline.on { return true }
+        return await saveActivity?(type, w) ?? false
     }
 
     /// Nothing could be read: keep what is shown, but stop waiting.

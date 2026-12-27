@@ -13,6 +13,7 @@ final class PhoneServices: NSObject, UIApplicationDelegate, ObservableObject {
     let collector = PhoneCollector()
     let profile = ProfileStore()
     private(set) lazy var scoring = PhoneScoringModel(profile: profile, board: sync.board, openStore: { [sync] in try await sync.openStore() })
+    private(set) lazy var stress = PhoneStressModel(openStore: { [sync] in try await sync.openStore() })
     private(set) lazy var alarms = AlarmController(history: { [sync] in try? await sync.openStore() })
     private let batteryMonitor = BatteryMonitor()
     private let wifi = WiFiWatcher()
@@ -37,9 +38,13 @@ final class PhoneServices: NSObject, UIApplicationDelegate, ObservableObject {
             self.scoring.request(.downloadFinished)
             self.sync.autoSync(.downloadFinished)
         }
+        // Body stress needs the sleep and workouts the run before it found.
+        scoring.afterRun = { [stress, collector] in await stress.update(onDuty: collector.active) }
+        collector.wantsPromptHistory = { [stress] in stress.alertsOn }
         sync.reloadScores = { [scoring] in await scoring.reloadBoard() }
         sync.keepFrom = { [scoring] in scoring.keepFrom }
         sync.exchangeScoring = { [weak self] client, store in try await self?.exchangeScoring(client, store) }
+        sync.board.saveActivity = { [weak self] type, workout in await self?.saveActivity(type, workout) ?? false }
         watchProfile()
         watchStrap()
         collector.live.$historyBusy.removeDuplicates().receive(on: DispatchQueue.main)
@@ -92,7 +97,8 @@ final class PhoneServices: NSObject, UIApplicationDelegate, ObservableObject {
             self.attachAlarms()
             self.alarms.dutyChanged()
             self.refreshBackupNotices()
-            if on { BatteryMonitor.requestAuthorization(); self.sync.autoSync(.changed) }   // the Mac's alarms move here now
+            if on, !PhoneSetup.isRunning { BatteryMonitor.requestAuthorization() }
+            self.sync.autoSync(.changed)   // the Mac's alarms move here now, or the Mac learns that the strap is free
         }.store(in: &cancellables)
         sync.shareAlarms = { [weak self] client, store, mac in try await self?.shareAlarms(client, store, mac) }
         attachAlarms()
@@ -136,6 +142,20 @@ final class PhoneServices: NSObject, UIApplicationDelegate, ObservableObject {
         }.store(in: &cancellables)
     }
 
+    /// Classifies a workout. No score depends on it: the pages only read the names again.
+    private func saveActivity(_ type: ActivityType, _ w: WorkoutSummary) async -> Bool {
+        var saved = true
+        do {
+            try await sync.openStore().editWorkoutLabel { WorkoutLabels.edit(type, from: w.startTs, to: w.endTs, in: $0) }
+            sync.autoSync(.changed)
+        } catch {
+            PhoneDiagnostics.shared.log(.storage, .error, "activity type not saved: \(error.localizedDescription)")
+            saved = false
+        }
+        await scoring.reloadBoard()
+        return saved
+    }
+
     /// What the last exchange brought that isn't a day: when it changes, days here are scored again.
     private struct MacInputs: Equatable {
         let corrections: [SleepCorrectionRow], labels: [WorkoutLabelRow], workouts: [WorkoutRow]
@@ -144,12 +164,13 @@ final class PhoneServices: NSObject, UIApplicationDelegate, ObservableObject {
 
     /// Trades profile, corrections, days and baseline nights with the Mac, and scores again if that changes anything here.
     private func exchangeScoring(_ client: PhoneSyncClient, _ store: WhoopStore) async throws {
-        let reply = try await client.exchangeScoring(try await ScoringHandoff.request(store: store, profile: profile.scoringProfile))
+        let request = try await ScoringHandoff.request(store: store, profile: profile.scoringProfile)
+        let reply = try await client.exchangeScoring(request)
         // An edit made here during the exchange is newer than the reply and stays.
         let edited = profile.scoringProfile != knownProfile
         let adopted = profile.adopt(reply.profile)
         if adopted, !edited { knownProfile = profile.scoringProfile }
-        let days = try await ScoringHandoff.install(reply, into: store, openDays: scoring.openDays)
+        let days = try await ScoringHandoff.install(reply, to: request, into: store, openDays: scoring.openDays)
         scoring.noteMacAlgorithm(reply.algorithmKey)
         let inputs = MacInputs(corrections: reply.corrections, labels: reply.labels, workouts: reply.knownWorkouts)
         let changed = adopted || !days.isEmpty || reply.baseline != nil || inputs != macInputs
@@ -219,7 +240,8 @@ final class PhoneServices: NSObject, UIApplicationDelegate, ObservableObject {
         // A day of overlap: rows already there are ignored.
         let rows = try await store.alarmEvents(since: d.double(forKey: Self.historyKey) - 86_400, limit: 1000).map { $0.forSharing() }
         func send(_ adopted: Bool, _ history: [AlarmEventRow]) async throws -> AlarmShareReply {
-            try await client.shareAlarms(AlarmShare(adopted: adopted, alarms: alarms.alarms, ownsStrapSlot: alarms.ownsStrapSlot, history: history))
+            try await client.shareAlarms(AlarmShare(adopted: adopted, alarms: alarms.alarms, ownsStrapSlot: alarms.ownsStrapSlot, history: history,
+                                                      collecting: collector.active))
         }
         let reply = try await send(collector.active && from.contains(id), rows)
         d.set(started, forKey: Self.historyKey)
@@ -275,6 +297,7 @@ extension PhoneServices: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let id = response.notification.request.identifier
         await MainActor.run {
+            if id.hasPrefix(PhoneStressModel.noticePrefix) { self.stress.openBreathing = true; return }
             guard let key = AlarmController.key(ofNotification: id) else { return }
             self.alarms.dismiss(key: key)
             center.removePendingNotificationRequests(withIdentifiers: AlarmController.notificationIds(for: key))

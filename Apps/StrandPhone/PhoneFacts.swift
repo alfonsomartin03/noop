@@ -120,10 +120,6 @@ struct PhoneDayFacts {
     }
 }
 
-extension WorkoutSummary {
-    var endTs: Int { startTs + Int((durationMin * 60).rounded()) }
-}
-
 /// Prepared days, kept until their data changes. The comparisons are cheap: unchanged arrays share storage.
 @MainActor
 final class PhoneFactsCache {
@@ -131,6 +127,8 @@ final class PhoneFactsCache {
     private var points: [HealthMetric: [HealthPoint]] = [:]
     private var made: [String: PhoneDayFacts] = [:]
     private var trends: PhoneTrendData?
+    /// The day `trends` was made on: today is left out of averages until it ends.
+    private var trendsDay = ""
     private static let keys: [(HealthMetric, String)] = [(.respiratoryRate, "respRateBpm"), (.spo2, "spo2Pct"), (.restingHR, "restingHr"),
                                                          (.hrv, "avgHrv"), (.skinTemp, "skinTempDevC")]
 
@@ -153,9 +151,10 @@ final class PhoneFactsCache {
 
     func trends(_ board: PhoneScoreboard, _ profile: ProfileStore) -> PhoneTrendData {
         check(board, profile.hrMax)
-        if let trends { return trends }
-        let t = PhoneTrendData(board.index)
-        trends = t
+        let today = PhoneDays.today
+        if let trends, trendsDay == today { return trends }
+        let t = PhoneTrendData(board.index, today: today)
+        trends = t; trendsDay = today
         return t
     }
 
@@ -193,6 +192,19 @@ enum PhoneSleepPlan {
             return c.hour * 60 + c.minute
         }
         return SleepSchedule.recommend(nights: recent, targetMin: goal, alarmWakeMin: wake)
+    }
+
+    /// Whether the coming night is what matters now, by the same moment that orders Today.
+    static func tonightLeads(_ index: ScoreIndex, age: Int?, alarm: PhoneAlarmGlance, now: Date) -> Bool {
+        var i = TodayOrder.Input(now: now, timeZone: .current)
+        let target = target(index, now: now), plan = tonight(index, target: target ?? 480, age: age, alarm: alarm.next, now: now)
+        i.usualBedMin = plan?.usualBedMin; i.usualWakeMin = plan?.usualWakeMin
+        i.recommendedBedMin = target == nil ? nil : plan?.bedMin
+        i.nextAlarm = alarm.next; i.ringing = alarm.ringing; i.alarmHandledAt = alarm.handledAt
+        let last = index.days.last { $0.values["sleepEndTs"] != nil }?.values
+        i.sleepStart = last?["sleepStartTs"].map(Date.init(timeIntervalSince1970:)); i.sleepEnd = last?["sleepEndTs"].map(Date.init(timeIntervalSince1970:))
+        let moment = TodayOrder.arrange(i).moment
+        return moment == .evening || moment == .night
     }
 
     /// How steady bed and wake times are across the last 7 nights: 100 = identical, 0 = 2 h of spread or more.

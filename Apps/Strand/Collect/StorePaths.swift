@@ -34,6 +34,21 @@ enum LaunchMode {
     /// this at the live database. Diagnostic builds only.
     static let fixtureStore: String? = diagnostics
         ? ProcessInfo.processInfo.environment["NOOP_FIXTURE_STORE"].flatMap { $0.isEmpty ? nil : $0 } : nil
+    /// Hosted tests run inside the app, so `UserDefaults.standard` and the Keychain can be those of the installed NOOP.
+    static let testHost: Bool = {
+        let env = ProcessInfo.processInfo.environment
+        return diagnostics && (env["NOOP_TEST_HOST"] != nil || env["XCTestConfigurationFilePath"] != nil)
+    }()
+    /// Where companion mode and iPhone sync keep their settings: the app's own, except in a test host or fixture launch,
+    /// which get an empty suite each time so that they can neither read nor change the user's choices. Launch arguments
+    /// (`-noop.companionMode YES`) still apply.
+    static let syncSettings: UserDefaults = {
+        guard testHost || fixtureStore != nil else { return .standard }
+        let suite = testHost ? "com.noopapp.noop.testhost.sync" : "com.noopapp.noop.fixture.sync"
+        guard let d = UserDefaults(suiteName: suite) else { preconditionFailure("no settings suite") }
+        d.removePersistentDomain(forName: suite)
+        return d
+    }()
     /// Fixture only: start the iPhone-sync receiver with pairing open and codes auto-accepted (#79 checks).
     static var fixtureSyncPair: Bool { fixtureStore != nil && UserDefaults.standard.bool(forKey: "noop.fixture.syncPair") }
     /// False in a fixture launch: no CoreBluetooth manager is created, so nothing scans, connects or sends commands.

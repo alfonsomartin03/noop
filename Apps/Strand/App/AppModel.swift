@@ -133,6 +133,11 @@ final class AppModel: ObservableObject {
             .sink { [weak self] _ in self?.alarms.syncDeviceAlarm() }.store(in: &hrCancellables)
 
         sync.applyCompanionMode = { [weak self] on in self?.ble.setCompanionMode(on); self?.alarms.dutyChanged() }
+        sync.strapConnected = { [weak live] in live?.connected ?? false }
+        live.$connected.filter { $0 }.sink { [weak self] _ in self?.sync.strapReached() }.store(in: &hrCancellables)
+        // Today, the menu bar, the live sheet and Settings read these through the model.
+        Publishers.Merge(sync.$companionMode.removeDuplicates().dropFirst(), sync.$phoneHoldsStrap.removeDuplicates().dropFirst())
+            .sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &hrCancellables)
         sync.onScoresWanted = { [weak self] in self?.scorePhoneData() }
         sync.onAlarmHistory = { [weak self] in self?.alarms.loadHistory() }
         sync.takeAlarms = { [weak self] share in
@@ -157,6 +162,7 @@ final class AppModel: ObservableObject {
         // Display zones changed (#113): the phone's zone minutes are rebuilt for every scored day on the next refresh.
         profile.$zoneScheme.removeDuplicates().dropFirst()
             .sink { [weak self] _ in Task { await self?.refreshSummaryDetails() } }.store(in: &hrCancellables)
+        sync.onLabels = { [weak self] in self?.repo.dataVersion += 1 }   // no score depends on a label: screens reload
         sync.onPhonePaired = { [weak self] in Task { await self?.refreshSummaryDetails(); await self?.refreshSummaryDetails() } }
         sync.restore()
         if let mode = LaunchMode.fixtureBattery, ["cycle", "charging"].contains(mode) { playFixtureBattery(mode) }

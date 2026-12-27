@@ -101,7 +101,7 @@ public enum AnalyticsEngine {
     public static let followingWindowS = 12 * 3600
 
     /// Minimum asleep time (seconds) in the day's sleep sessions before a recovery score is produced.
-    static let minRecoverySleepS = 3.0 * 3600.0
+    public static let minRecoverySleepS = 3.0 * 3600.0
 
     /// Format a unix-seconds timestamp as a YYYY-MM-DD day string on the wearer's clock, in the time zone that was
     /// in force at that instant (see `ZoneTimeline`), so a night slept abroad keeps its own day.

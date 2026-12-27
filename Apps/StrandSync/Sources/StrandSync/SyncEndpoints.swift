@@ -54,6 +54,8 @@ public final class MacSyncEndpoint {
     public var onAlarms: ((AlarmShare) async throws -> AlarmShareReply)?
     /// Takes the phone's profile (keeping it when it is newer) and answers with this Mac's, as it is then.
     public var onProfile: ((ScoringProfile) async throws -> ScoringProfile)?
+    /// A phone's workout labels changed the ones here.
+    public var onLabels: (() -> Void)?
     /// This Mac's `.local` name, sent with the scores so the phone still finds it at a new address.
     public var hostName: (() -> String?)?
     /// This Mac's current addresses, sent with its name.
@@ -110,19 +112,23 @@ public final class MacSyncEndpoint {
     /// Handles one connection until it closes. Never throws: failures end the connection.
     public func serve(_ stream: ByteStream) async {
         let pairingWindow = openWindow
+        // An unreadable list must not tell a paired phone that it is unknown, nor pair it anew: just hang up, it tries again.
+        guard let paired = try? trust.peers().map(\.publicKey) else { stream.close(); return }
         guard let session = try? await withDeadline(handshakeTimeout, expire: { stream.close() }, {
             try await Handshake.respond(on: stream, identity: identity, accept: { key in
-                self.trust.isTrusted(key) || pairingWindow != nil
+                paired.contains(key) || pairingWindow != nil
             })
         }) else { stream.close(); return }
         defer { session.close() }
-        if !trust.isTrusted(session.peerKey) {
+        guard let known = try? trust.trusts(session.peerKey) else { return }
+        if !known {
             guard let w = pairingWindow, w.take(), await pair(session) else { return }
         }
         countSession(1)
         defer { countSession(-1) }
         while let (type, body) = try? await session.receive() {
-            guard trust.isTrusted(session.peerKey) else {   // revoked mid-session
+            guard let still = try? trust.trusts(session.peerKey) else { return }
+            guard still else {   // revoked mid-session
                 try? await session.send(.error, Data("not paired".utf8)); return
             }
             switch type {
@@ -168,7 +174,7 @@ public final class MacSyncEndpoint {
                     guard let onProfile else { throw ChannelError.remote("not available") }
                     let req = try JSONDecoder().decode(ScoringHandoffRequest.self, from: body)
                     let reply = try await ScoringHandoff.reply(to: req, store: ingestor.store, profile: try await onProfile(req.profile),
-                                                               now: Int(Date().timeIntervalSince1970))
+                                                               now: Int(Date().timeIntervalSince1970), labelsChanged: onLabels)
                     try await session.send(.scoring, try JSONEncoder().encode(reply))
                 } catch {
                     try? await session.send(.error, Data("scoring exchange unavailable: \(ChannelError.describe(error))".utf8))

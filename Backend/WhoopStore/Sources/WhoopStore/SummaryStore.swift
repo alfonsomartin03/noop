@@ -70,6 +70,11 @@ public struct WorkoutSummary: Equatable, Codable, Sendable {
         self.sport = sport; self.startTs = startTs; self.durationMin = durationMin; self.strain = strain
         self.avgHr = avgHr; self.maxHr = maxHr; self.kcal = kcal; self.utcOffsetMin = utcOffsetMin
     }
+    public var endTs: Int { startTs + Int((durationMin * 60).rounded()) }
+    public func named(_ sport: String) -> WorkoutSummary {
+        WorkoutSummary(sport: sport, startTs: startTs, durationMin: durationMin, strain: strain, avgHr: avgHr, maxHr: maxHr, kcal: kcal,
+                       utcOffsetMin: utcOffsetMin)
+    }
 }
 
 /// What the Mac app computes per day for the phone's detail pages (static values + workouts).

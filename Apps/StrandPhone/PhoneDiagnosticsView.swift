@@ -253,23 +253,13 @@ private struct DiagnosticsPage: View, Equatable {
             Section { verdict(checks) }
             if !bad.isEmpty { Section("Look at these first") { ForEach(bad) { CheckRow(check: $0, open: true) } } }
             actions
-            ForEach(PhoneCheck.Section.allCases, id: \.self) { section in
-                Section(section.rawValue) {
-                    ForEach(checks.filter { $0.section == section }) { CheckRow(check: $0, open: false) }
-                    if section == .scoring, !parts.scoring.runs.isEmpty {
-                        NavigationLink("Recent runs") { RunList(runs: parts.scoring.runs) }
-                    }
-                    if section == .storage, let rows = model.snapshot.rowsByTable, !rows.isEmpty {
-                        NavigationLink("Records on this iPhone") { RowCounts(rows: rows) }
-                    }
-                }
-            }
             Section {
+                NavigationLink { CheckList(model: model, parts: parts) } label: { LabeledContent("All checks", value: "\(checks.filter { $0.status == .ok }.count) of \(checks.count) fine") }
                 NavigationLink { EventLog(model: model) } label: { LabeledContent("Event log", value: model.events.count.formatted()) }
                 ShareLink(item: model.report(parts), preview: SharePreview("NOOP diagnostics", image: Image(systemName: "stethoscope"))) {
                     Label("Share report", systemImage: "square.and.arrow.up")
                 }
-            } header: { Text("History") } footer: {
+            } header: { Text("Details") } footer: {
                 Text("The report is a text file that is made when you share it and goes only where you send it. It contains: \(PhoneDiagnosticReport.contents)")
             }
         }
@@ -310,6 +300,30 @@ private struct DiagnosticsPage: View, Equatable {
     }
 }
 
+/// Every check by area, fine or not, with the numbers behind them.
+private struct CheckList: View {
+    @ObservedObject var model: PhoneDiagnosticsModel
+    let parts: PhoneParts
+
+    var body: some View {
+        List {
+            ForEach(PhoneCheck.Section.allCases, id: \.self) { section in
+                Section(section.rawValue) {
+                    ForEach(model.checks.filter { $0.section == section }) { CheckRow(check: $0, open: false) }
+                    if section == .scoring, !parts.scoring.runs.isEmpty {
+                        NavigationLink("Recent runs") { RunList(runs: parts.scoring.runs) }
+                    }
+                    if section == .storage, let rows = model.snapshot.rowsByTable, !rows.isEmpty {
+                        NavigationLink("Records on this iPhone") { RowCounts(rows: rows) }
+                    }
+                }
+            }
+        }
+        .navigationTitle("All checks").navigationBarTitleDisplayMode(.inline)
+        .task { await model.run(parts) }   // the page behind stops its own while covered
+    }
+}
+
 extension PhoneCheck.Status {
     var symbol: String { ["checkmark.circle.fill", "questionmark.circle", "exclamationmark.circle.fill", "xmark.octagon.fill"][rawValue] }
     var tint: Color {
@@ -333,7 +347,10 @@ private struct CheckRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(check.title).font(.subheadline.weight(.semibold))
                 Text(check.detail).font(.footnote).foregroundStyle(.secondary)
-                if let fix = check.fix, open || check.status == .unknown { Text(fix).font(.footnote) }
+                if let fix = check.fix, open || check.status == .unknown {
+                    // The buttons a fix names are on the first page.
+                    Text(open ? fix : fix.replacingOccurrences(of: " below.", with: " in Diagnostics.")).font(.footnote)
+                }
             }
         }
         .accessibilityElement(children: .combine)
