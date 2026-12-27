@@ -29,6 +29,8 @@ Update only the guide affected by a change to ownership, a contract, routing or 
 
 ## Push early
 
+Name branches for the work, such as `fix/sleep-target` or `workflow/task-routing`. Never create or push a branch whose name contains `codex` (case-insensitive) or references any AI system, model or assistant. Check the local branch and remote destination before pushing. If a generated name violates this rule, rename your own topic branch and set an explicit compliant upstream.
+
 Commit and push each coherent, verified change to its relevant branch as soon as is reasonable; don't let finished work pile up locally. Push work that is unfinished or not yet verified to its topic branch, not to `main`. Stage only your own changes and check them for personal data first.
 
 ## Release
