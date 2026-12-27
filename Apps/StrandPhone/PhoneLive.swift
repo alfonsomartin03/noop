@@ -8,19 +8,16 @@ struct PhoneLiveView: View {
     static let owner = "live"
 
     var body: some View {
-        let live = collector.live
+        let f = collector.facts
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    PhoneLiveHeart(heart: collector.heart, waiting: live.bonded ? "Waiting for the first beats…" : "The strap isn't connected.")
-                    if !live.bonded {
-                        StrandNotice(symbol: "antenna.radiowaves.left.and.right.slash", title: collector.statusLine,
-                                     message: collector.active ? "Keep your WHOOP nearby to see live heart rate."
-                                         : "Connect your strap under Strap to see live heart rate.")
+                    if f.ready {
+                        PhoneLiveHeart(heart: collector.heart, waiting: collector.live.worn ? "Waiting for the first beats…" : "Put the strap on to see your heart rate.")
+                    } else {
+                        // Nothing to measure: say what the strap needs instead of an empty number.
+                        PhoneStrapStatus().phoneCard()
                     }
-                    PhoneTile(label: "Battery", value: live.batteryPct.map(PhoneFormat.whole), unit: "%",
-                              note: live.bonded ? "Connected to your WHOOP" : "Last reading", tint: StrandPalette.statusPositive)
-                    Text("Streams only while this page is open.").font(.caption).foregroundStyle(StrandPalette.textTertiary)
                 }
                 .padding(16)
             }
