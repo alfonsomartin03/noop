@@ -24,7 +24,7 @@ extension HealthMetric {
     }
 }
 
-/// Health: the Health Monitor and the day's heart-rate activation, as on the Mac.
+/// Health on the shown day: the Health Monitor and heart-rate activation, as on the Mac.
 struct PhoneHealthView: View {
     @EnvironmentObject private var nav: PhoneNav
     @EnvironmentObject private var board: PhoneScoreboard
@@ -33,16 +33,16 @@ struct PhoneHealthView: View {
     @State private var detail: HealthMetricReading?
 
     var body: some View {
-        let today = nav.facts.facts(PhoneDays.today, board, profile), shown = nav.facts.facts(nav.active(board.index), board, profile)
+        let shown = nav.facts.facts(nav.active(board.index), board, profile)
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Health Monitor").font(.title2.bold()).foregroundStyle(StrandPalette.textPrimary).accessibilityAddTraits(.isHeader)
-                        Text(today.monitor.headline).font(.subheadline)
-                            .foregroundStyle(today.monitor.deviations.isEmpty ? StrandPalette.textSecondary : StrandPalette.statusWarningInk)
+                        Text(shown.monitor.headline).font(.subheadline)
+                            .foregroundStyle(shown.monitor.deviations.isEmpty ? StrandPalette.textSecondary : StrandPalette.statusWarningInk)
                     }
-                    ForEach(today.monitor.readings) { r in
+                    ForEach(shown.monitor.readings) { r in
                         Button { detail = r } label: { PhoneMonitorRow(reading: r) }.buttonStyle(PhonePressStyle())
                             .accessibilityHint("Opens history and personal range")
                     }
@@ -160,7 +160,7 @@ private struct PhoneActivationCard: View {
                     }
                 }
                 .accessibilityHidden(true)
-                PhoneActivationLegend(showsUpcoming: facts.day == PhoneDays.today, totals: HRActivation.totals(bins))
+                PhoneActivationLegend(kinds: PhoneActivation.kinds(today: facts.day == PhoneDays.today), totals: HRActivation.totals(bins))
                 Text("Awake time is coloured by how far your heart rate is above resting (\(PhoneFormat.whole(rest.bpm)) bpm) towards your max (\(profile.hrMax) bpm). Movement, heat, caffeine and illness raise heart rate too, so this can't tell stress from activity.")
                     .font(.caption).foregroundStyle(StrandPalette.textTertiary)
             } else {

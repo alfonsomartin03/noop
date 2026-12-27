@@ -9,6 +9,9 @@ enum PhoneActivation {
     static let order: [DayTimeAxis.SpanKind] = [.observed(.sleep), .observed(.low), .observed(.moderate), .observed(.high),
                                                 .observed(.exercise), .missing, .upcoming]
 
+    /// Every state a day can show; only today has time still to come.
+    static func kinds(today: Bool) -> [DayTimeAxis.SpanKind] { order.filter { today || $0 != .upcoming } }
+
     static func color(_ k: DayTimeAxis.SpanKind) -> Color {
         switch k {
         case .observed(.sleep): return StrandPalette.sleepDeep
@@ -93,13 +96,13 @@ struct PhoneAxisLabels: View {
 
 /// Swatch and words for every state the strip can show.
 struct PhoneActivationLegend: View {
-    let showsUpcoming: Bool
+    var kinds = PhoneActivation.order
     /// Seconds per state, when the legend also carries totals.
     var totals: [HRActivation.Level: Int]?
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)], alignment: .leading, spacing: 6) {
-            ForEach(PhoneActivation.order.filter { showsUpcoming || $0 != .upcoming }, id: \.self) { k in
+            ForEach(kinds, id: \.self) { k in
                 HStack(spacing: 6) {
                     Canvas { ctx, size in PhoneActivation.draw(k, in: CGRect(origin: .zero, size: size), ctx) }
                         .frame(width: 11, height: 11).clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
@@ -129,6 +132,8 @@ struct PhoneHeartRateChart: View {
     var height: CGFloat = 150
     /// Only this span (a workout), instead of the whole day.
     var span: (from: Int, to: Int)?
+    /// The activation strip under a day's curve.
+    var showsStrip = true
     @State private var x: CGFloat?
 
     private static let gradient = Gradient(colors: [StrandPalette.metricCyan, StrandPalette.metricRose, StrandPalette.statusCritical])
@@ -143,7 +148,7 @@ struct PhoneHeartRateChart: View {
         VStack(spacing: Self.gap) {
             VStack(spacing: Self.gap) {
                 plot(axis, runs, lo, hi).frame(height: height)
-                if span == nil { PhoneActivationStrip(axis: axis, spans: spans ?? [], height: Self.strip) }
+                if span == nil, showsStrip { PhoneActivationStrip(axis: axis, spans: spans ?? [], height: Self.strip) }
             }
             .overlay { reader(axis, runs, spans, lo, hi) }
             if span == nil { PhoneAxisLabels(axis: axis) } else { ends(axis) }
@@ -254,13 +259,13 @@ struct PhoneHeartRateChart: View {
     }
 }
 
-/// Today's and Strain's heart-rate card: average, low and peak, the day's curve and what the colors mean.
+/// The day's heart rate: average, low, peak and the curve. Strain adds the activation strip and what the numbers mean; Today
+/// links there.
 struct PhoneHeartRateCard: View {
     let facts: PhoneDayFacts
-    let usualResting: Double?
-    var insights = true
-    /// Shown on today: opens the live page.
-    var openLive: (() -> Void)?
+    var usualResting: Double?
+    /// Today's short form: no strip or explanations; the title opens Strain and, on today, a button opens the live page.
+    var links: (strain: () -> Void, live: () -> Void)?
     @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var profile: ProfileStore
 
@@ -269,33 +274,50 @@ struct PhoneHeartRateCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
-                PhoneCardHeader(title: "Heart rate", symbol: "heart.fill", tint: StrandPalette.metricRose)
-                if isToday, let openLive {
-                    Button(action: openLive) {
-                        Label("Live", systemImage: "dot.radiowaves.left.and.right").font(.footnote.weight(.semibold))
-                            .foregroundStyle(StrandPalette.ink(StrandPalette.metricRose))
-                            .padding(.horizontal, 12).frame(minHeight: 32).background(StrandPalette.metricRose.opacity(0.14), in: Capsule())
-                            .contentShape(Rectangle().inset(by: -6))
+                if let links {
+                    Button(action: links.strain) {
+                        PhoneCardHeader(title: "Heart rate", symbol: "heart.fill", tint: StrandPalette.metricRose, opens: true, chevronByTitle: true)
+                            .frame(minHeight: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).accessibilityHint("Shows live heart rate")
+                    .buttonStyle(PhonePressStyle()).accessibilityHint("Opens Strain")
+                    if isToday { live(links.live) }
+                } else {
+                    PhoneCardHeader(title: "Heart rate", symbol: "heart.fill", tint: StrandPalette.metricRose)
                 }
             }
+            .padding(.vertical, links == nil ? 0 : -8)
             numbers
             // The now line and upcoming time follow the clock on today.
             if isToday {
-                TimelineView(.everyMinute) { PhoneHeartRateChart(facts: facts, now: $0.date) }
+                TimelineView(.everyMinute) { PhoneHeartRateChart(facts: facts, now: $0.date, showsStrip: links == nil) }
             } else {
-                PhoneHeartRateChart(facts: facts, now: Date(timeIntervalSince1970: TimeInterval(facts.to)))
+                PhoneHeartRateChart(facts: facts, now: Date(timeIntervalSince1970: TimeInterval(facts.to)), showsStrip: links == nil)
             }
-            if facts.activation == nil {
-                Text("Activation appears after one scored night, once your resting heart rate is known.")
-                    .font(.caption).foregroundStyle(StrandPalette.textTertiary)
+            if links != nil {
+                // Only what the curve's shading marks.
+                let marks: [DayTimeAxis.SpanKind] = (facts.sleepSpans.isEmpty ? [] : [.observed(.sleep)]) + (facts.workoutSpans.isEmpty ? [] : [.observed(.exercise)])
+                if !marks.isEmpty { PhoneActivationLegend(kinds: marks) }
             } else {
-                PhoneActivationLegend(showsUpcoming: isToday)
+                if facts.activation == nil {
+                    Text("Activation appears after one scored night, once your resting heart rate is known.")
+                        .font(.caption).foregroundStyle(StrandPalette.textTertiary)
+                } else {
+                    PhoneActivationLegend(kinds: PhoneActivation.kinds(today: isToday))
+                }
+                lines
             }
-            if insights { lines }
         }
         .phoneCard()
+    }
+
+    private func live(_ open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            Label("Live", systemImage: "dot.radiowaves.left.and.right").font(.footnote.weight(.semibold))
+                .foregroundStyle(StrandPalette.ink(StrandPalette.metricRose))
+                .padding(.horizontal, 12).frame(minHeight: 32).background(StrandPalette.metricRose.opacity(0.14), in: Capsule())
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityHint("Shows live heart rate")
     }
 
     private var numbers: some View {

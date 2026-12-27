@@ -21,12 +21,6 @@ enum PhoneFormat {
         return Date(timeIntervalSince1970: ts).formatted(style)
     }
 
-    /// "11:42 PM – 7:10 AM"; nil unless both ends are known.
-    static func night(_ v: [String: Double]) -> String? {
-        guard let a = v["sleepStartTs"], let b = v["sleepEndTs"] else { return nil }
-        return "\(time(a, utcOffsetMin: v["sleepUtcOffsetMin"])) – \(time(b, utcOffsetMin: v["sleepUtcOffsetMin"]))"
-    }
-
     static func recoveryWord(_ v: Double) -> String { StrandPalette.recoveryState(v).capitalized }
 
     static func strainWord(_ v: Double) -> String {

@@ -2,7 +2,7 @@ import XCTest
 import WhoopStore
 @testable import StrandSync
 
-/// #80: browsing returned scores by week and month, through DST changes and time zones, with missing never 0.
+/// #80: browsing scores by day and month, through DST changes and time zones, with missing never 0.
 final class ScoreHistoryTests: XCTestCase {
     private func cal(_ tz: String) -> Calendar {
         var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: tz)!; return c
@@ -11,24 +11,22 @@ final class ScoreHistoryTests: XCTestCase {
         DailySummary(day: day, revision: rev, changedAt: 0, values: values, coverage: [:], removed: removed)
     }
 
-    func testWeekAcrossTheAutumnDSTChangeHasSevenDistinctDays() {
+    func testSevenDaysAcrossTheAutumnDSTChangeAreDistinct() {
         // America/New_York falls back on Sunday 2026-11-01 (a 25-hour day).
-        let w = ScoreHistory.week(containing: "2026-11-01", calendar: cal("America/New_York"))
+        let w = ScoreHistory.lastDays(7, through: "2026-11-01", calendar: cal("America/New_York"))
         XCTAssertEqual(w, ["2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30", "2026-10-31", "2026-11-01"])
     }
 
-    func testWeekAcrossTheSpringDSTChangeHasSevenDistinctDays() {
+    func testSevenDaysAcrossTheSpringDSTChangeAreDistinct() {
         // America/New_York springs forward on Sunday 2026-03-08 (a 23-hour day).
-        let w = ScoreHistory.week(containing: "2026-03-08", calendar: cal("America/New_York"))
+        let w = ScoreHistory.lastDays(7, through: "2026-03-08", calendar: cal("America/New_York"))
         XCTAssertEqual(w, ["2026-03-02", "2026-03-03", "2026-03-04", "2026-03-05", "2026-03-06", "2026-03-07", "2026-03-08"])
         XCTAssertEqual(ScoreHistory.shift("2026-03-07", by: 1, calendar: cal("America/New_York")), "2026-03-08")
         XCTAssertEqual(ScoreHistory.shift("2026-03-08", by: 1, calendar: cal("America/New_York")), "2026-03-09")
     }
 
     func testDaysAreLabelsAndDoNotMoveWithThePhonesZone() {
-        // The same Mac day is the same week in Tokyo, London and Honolulu.
         for tz in ["Asia/Tokyo", "Europe/London", "Pacific/Honolulu", "America/New_York"] {
-            XCTAssertEqual(ScoreHistory.week(containing: "2026-11-27", calendar: cal(tz)).first, "2026-11-23", tz)
             XCTAssertEqual(ScoreHistory.lastDays(3, through: "2026-11-01", calendar: cal(tz)),
                            ["2026-10-30", "2026-10-31", "2026-11-01"], tz)
         }
