@@ -150,7 +150,7 @@ private struct PhoneHealthCard: View {
     }
 
     private var quiet: some View {
-        Button { nav.sheet = .health } label: {
+        Button { nav.open(.health) } label: {
             PhoneQuietLine(symbol: "waveform.path.ecg", text: "Health · \(monitor.headline)") {
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(StrandPalette.textTertiary)
             }
@@ -159,7 +159,7 @@ private struct PhoneHealthCard: View {
     }
 
     private var card: some View {
-        Button { nav.sheet = .health } label: {
+        Button { nav.open(.health) } label: {
             VStack(alignment: .leading, spacing: 8) {
                 PhoneCardHeader(title: "Health Monitor", symbol: "exclamationmark.triangle.fill", tint: StrandPalette.statusWarning, opens: true)
                 ForEach(monitor.deviations) { r in

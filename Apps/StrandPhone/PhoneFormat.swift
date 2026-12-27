@@ -23,6 +23,17 @@ enum PhoneFormat {
 
     static func recoveryWord(_ v: Double) -> String { StrandPalette.recoveryState(v).capitalized }
 
+    /// The word's sentence, from the same bands, so the two can't disagree.
+    static func recoveryLead(_ v: Double) -> String {
+        switch StrandPalette.recoveryState(v) {
+        case "DEPLETED": return "Recovery is very low"
+        case "LOW": return "Recovery is low"
+        case "MODERATE": return "Recovery is moderate"
+        case "PRIMED": return "Your body is well recovered"
+        default: return "Your body is very well recovered"
+        }
+    }
+
     static func strainWord(_ v: Double) -> String {
         switch v {
         case ..<6:  return "Light load"

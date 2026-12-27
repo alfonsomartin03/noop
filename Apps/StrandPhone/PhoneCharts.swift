@@ -259,11 +259,10 @@ struct PhoneHeartRateChart: View {
     }
 }
 
-/// The day's heart rate: average, low, peak and the curve. Strain adds the activation strip and what the numbers mean; Today
-/// links there.
+/// The day's heart rate: average, low, peak and the curve. Strain adds the activation strip and how close the peak came to the
+/// max; Today links there.
 struct PhoneHeartRateCard: View {
     let facts: PhoneDayFacts
-    var usualResting: Double?
     /// Today's short form: no strip or explanations; the title opens Strain and, on today, a button opens the live page.
     var links: (strain: () -> Void, live: () -> Void)?
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -304,7 +303,7 @@ struct PhoneHeartRateCard: View {
                 } else {
                     PhoneActivationLegend(kinds: PhoneActivation.kinds(today: isToday))
                 }
-                lines
+                peakShare
             }
         }
         .phoneCard()
@@ -345,33 +344,10 @@ struct PhoneHeartRateCard: View {
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private var lines: some View {
-        let v = facts.values
-        if v["restingHr"] != nil || v["maxHr"] != nil {
-            VStack(alignment: .leading, spacing: 9) {
-                Divider()
-                if let r = v["restingHr"] {
-                    let d = usualResting.map { r - $0 }
-                    line("moon.zzz.fill", StrandPalette.lavenderInk, "Resting \(PhoneFormat.whole(r)) bpm" + (d.map {
-                        abs($0) < 1 ? ", in line with your 30-day average."
-                            : ", \(Int(abs($0).rounded())) bpm \($0 < 0 ? "below" : "above") your 30-day average."
-                    } ?? "."))
-                }
-                if let p = v["maxHr"] {
-                    line("bolt.heart.fill", StrandPalette.statusCriticalInk, "Peak reached \(PhoneFormat.whole(p / Double(max(profile.hrMax, 1)) * 100)) % of your max (\(profile.hrMax) bpm).")
-                }
-                if let z = v["zone3Min"], let y = v["zone4Min"], let x = v["zone5Min"] {
-                    line("flame.fill", StrandPalette.statusWarningInk, x + y + z >= 1 ? "\(PhoneFormat.hm(x + y + z)) in Zone 3 or higher." : "No time in Zone 3 or higher.")
-                }
-            }
+    @ViewBuilder private var peakShare: some View {
+        if let p = facts.values["maxHr"] {
+            Text("Your peak was \(PhoneFormat.whole(p / Double(max(profile.hrMax, 1)) * 100))% of your max (\(profile.hrMax) bpm).")
+                .font(.footnote).foregroundStyle(StrandPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private func line(_ symbol: String, _ tint: Color, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 9) {
-            Image(systemName: symbol).font(.caption.bold()).foregroundStyle(tint).frame(width: 20)
-            Text(text).font(.footnote).foregroundStyle(StrandPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
-        }
-        .accessibilityElement(children: .combine)
     }
 }

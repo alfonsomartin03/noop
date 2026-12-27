@@ -17,7 +17,7 @@ struct PhoneWorkoutRow: View {
         let type = ActivityType(shownAs: workout.sport)
         HStack(spacing: 12) {
             Image(systemName: type.symbol).font(.footnote.weight(.semibold)).foregroundStyle(StrandPalette.ink(tint))
-                .frame(width: 32, height: 32).background(tint.opacity(0.2), in: Circle())
+                .frame(width: 32, height: 32).background(tint.opacity(0.2), in: Circle()).dynamicTypeSize(...DynamicTypeSize.xxLarge)
             VStack(alignment: .leading, spacing: 2) {
                 Text(workout.sport).font(.subheadline.weight(.semibold)).foregroundStyle(StrandPalette.textPrimary)
                 Text(["\(PhoneFormat.time(Double(workout.startTs), utcOffsetMin: workout.utcOffsetMin.map(Double.init)))",
@@ -48,9 +48,6 @@ struct PhoneWorkoutList: View {
         VStack(alignment: .leading, spacing: 6) {
             PhoneCardHeader(title: title, symbol: "figure.run", tint: StrandPalette.metricAmber,
                             trailing: facts.workouts.isEmpty ? nil : "\(PhoneFormat.hm(facts.workouts.reduce(0) { $0 + $1.durationMin })) total")
-            if facts.workouts.isEmpty {
-                Text("None detected").font(.subheadline).foregroundStyle(StrandPalette.textSecondary)
-            }
             ForEach(facts.workouts, id: \.startTs) { w in
                 if w.startTs != facts.workouts.first?.startTs { Divider() }
                 Button { open = .init(day: facts.day, workout: w) } label: { PhoneWorkoutRow(workout: w) }.buttonStyle(PhonePressStyle())
@@ -61,7 +58,7 @@ struct PhoneWorkoutList: View {
     }
 }
 
-/// Strain ▸ Workouts: the kept days' workouts, newest first.
+/// Trends ▸ Strain: the kept days' workouts, newest first.
 struct PhoneWorkoutsView: View {
     @EnvironmentObject private var board: PhoneScoreboard
     @EnvironmentObject private var nav: PhoneNav
@@ -69,18 +66,17 @@ struct PhoneWorkoutsView: View {
 
     var body: some View {
         let days = board.index.days.reversed().filter { !($0.workouts ?? []).isEmpty }
-        if days.isEmpty {
-            StrandNotice(symbol: "figure.run", title: "No workouts yet", message: "NOOP detects them from your heart rate and movement while you wear the strap.")
-        }
-        LazyVStack(spacing: 14) {
+        PhoneSection(title: "Workouts") {
+            if days.isEmpty {
+                Text("None detected in these days. NOOP finds them from your heart rate and movement while you wear the strap.")
+                    .font(.footnote).foregroundStyle(StrandPalette.textSecondary).padding(.leading, 4)
+            }
             ForEach(days, id: \.day) { PhoneWorkoutList(facts: nav.facts.facts($0.day, board, profile), title: PhoneFormat.dayTitle($0.day)) }
         }
-        Text("The last 10 days. Older workouts and your session log are in NOOP on your Mac.")
-            .font(.caption).foregroundStyle(StrandPalette.textTertiary)
     }
 }
 
-/// One workout: elapsed time, its numbers and the heart rate across it.
+/// One workout: what it was, how hard and how long, then the heart rate across it.
 struct PhoneWorkoutPage: View {
     let workout: WorkoutSummary
     let facts: PhoneDayFacts
@@ -102,16 +98,19 @@ struct PhoneWorkoutPage: View {
                     }
                     activity(w)
                     PhoneTiles {
-                        PhoneTile(label: "Elapsed", value: PhoneFormat.hm(w.durationMin), tint: StrandPalette.accent)
-                        PhoneTile(label: "Cardio strain", value: w.strain.map(PhoneFormat.one), note: "From heart rate",
-                                  tint: w.strain.map { StrandPalette.strainColor($0) })
-                        PhoneTile(label: "Avg HR", value: w.avgHr.map(String.init), unit: "bpm", tint: StrandPalette.metricRose)
-                        PhoneTile(label: "Peak HR", value: w.maxHr.map(String.init), unit: "bpm", tint: StrandPalette.statusCritical)
-                        if let k = w.kcal { PhoneTile(label: "Energy", value: PhoneFormat.whole(k), unit: "kcal", tint: StrandPalette.metricAmber) }
+                        PhoneTile(label: "Cardio strain", value: w.strain.map(PhoneFormat.one), unit: "of 21",
+                                  note: w.strain == nil ? "Too little heart rate was recorded" : "From heart rate", tint: w.strain.map { StrandPalette.strainColor($0) })
+                        PhoneTile(label: "Elapsed", value: PhoneFormat.hm(w.durationMin),
+                                  note: w.kcal.map { "About \(PhoneFormat.whole($0)) kcal" }, tint: StrandPalette.accent)
                     }
                     VStack(alignment: .leading, spacing: 12) {
                         PhoneCardHeader(title: "Heart rate", symbol: "heart.fill", tint: StrandPalette.metricRose, trailing: "minute averages")
                         PhoneHeartRateChart(facts: facts, now: Date(), height: 200, span: (w.startTs, max(w.endTs, w.startTs + 60)))
+                        VStack(spacing: 0) {
+                            PhoneRow("Average", w.avgHr.map { "\($0) bpm" })
+                            Divider()
+                            PhoneRow("Peak", w.maxHr.map { "\($0) bpm" })
+                        }
                     }
                     .phoneCard()
                     Text("Cardiovascular load only; muscular work isn't measured. Log effort and sets in NOOP on your Mac.")
@@ -135,7 +134,7 @@ struct PhoneWorkoutPage: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: type.symbol).font(.title3.weight(.semibold)).foregroundStyle(StrandPalette.accentInk)
-                    .frame(width: 44, height: 44).background(StrandPalette.accent.opacity(0.16), in: Circle())
+                    .frame(width: 44, height: 44).background(StrandPalette.accent.opacity(0.16), in: Circle()).dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(unknown ? "What was this workout?" : "Activity type").font(.footnote).foregroundStyle(StrandPalette.textSecondary)
                     Text(unknown ? "Choose activity type" : w.sport).font(.headline)

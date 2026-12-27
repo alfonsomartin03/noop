@@ -5,9 +5,9 @@ import SwiftUI
 import WhoopStore
 
 enum PhoneTab: String, Hashable { case today, trends }
-/// A score's detail page, pushed on Today.
-enum PhonePage: String, Hashable { case recovery, sleep, strain }
-enum PhoneSheet: String, Identifiable { case strap, alarms, settings, diagnostics, live, health, profile, stress, breathe; var id: String { rawValue } }
+/// A page pushed on Today: a score's detail, or Health.
+enum PhonePage: String, Hashable { case recovery, sleep, strain, health }
+enum PhoneSheet: String, Identifiable { case strap, alarms, settings, diagnostics, live, profile, stress, breathe; var id: String { rawValue } }
 
 /// Where the user is: the tab, the detail page over Today, the day every page shows, and the open sheet.
 @MainActor
@@ -49,7 +49,7 @@ final class PhoneNav: ObservableObject {
     /// Opens a score's page at the shown day, or at its second view (Sleep ▸ Tonight, Strain ▸ Workouts).
     func open(_ page: PhonePage, second: Bool = false) {
         switch page {
-        case .recovery: break
+        case .recovery, .health: break
         case .sleep: tonight = second
         case .strain: workouts = second
         }
@@ -105,6 +105,7 @@ struct PhoneRootView: View {
                         case .recovery: PhoneRecoveryPage()
                         case .sleep: PhoneSleepPage()
                         case .strain: PhoneStrainPage()
+                        case .health: PhoneHealthView()
                         }
                     }
             }
@@ -131,7 +132,6 @@ struct PhoneRootView: View {
         case .settings: PhoneSettingsView()
         case .diagnostics: PhoneDiagnosticsSheet()
         case .live: PhoneLiveView()
-        case .health: PhoneHealthView()
         case .profile: PhoneProfileSheet()
         case .stress: PhoneStressSheet()
         case .breathe: PhoneBreatheView()
