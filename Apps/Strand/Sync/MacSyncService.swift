@@ -42,6 +42,13 @@ final class MacSyncService: ObservableObject {
     private var listener: MacSyncListener?
     private var endpoint: MacSyncEndpoint?
     private var starting = false
+    /// The user's choice, kept while a failed receiver waits to start again.
+    private var wanted = false
+    /// Keeps this Mac awake while a phone is connected (it stays connected until it has its scores).
+    private var awake: NSObjectProtocol?
+    private var phonesConnected = 0
+    /// Set by AppModel: a phone waits for the scores of what it sent.
+    var onScoresWanted: (() -> Void)?
     private var decision: CheckedContinuation<Bool, Never>?
 
     init(store: @escaping () async -> WhoopStore?, onDataReceived: @escaping () -> Void) {
@@ -66,7 +73,9 @@ final class MacSyncService: ObservableObject {
 
     func setReceiving(_ on: Bool) async {
         if LaunchMode.fixtureStore == nil { UserDefaults.standard.set(on, forKey: Self.receivingKey) }
+        wanted = on
         if !on {
+            phonesConnected = 0; defer { keepAwakeIfNeeded() }
             listener?.stop(); listener = nil; endpoint = nil
             receiving = false; port = nil; status = "Off"; pairingOpenUntil = nil
             answerPairing(false)
@@ -91,6 +100,7 @@ final class MacSyncService: ObservableObject {
                 await self?.askUser(code) ?? false
             }
             ep.hostName = Self.localHostName
+            ep.addresses = { Self.localAddresses().filter(MacHosts.isPrivateIPv4) }
             ep.onUpload = { [weak self] _ in
                 Task { @MainActor in self?.lastUpload = Date(); self?.onDataReceived() }
             }
@@ -110,19 +120,71 @@ final class MacSyncService: ObservableObject {
                     return reply
                 }
             }
+            // Next to the store, so a fixture launch writes beside its own copy.
+            if let dir = try? LaunchMode.fixtureStore ?? StorePaths.defaultDatabasePath() {
+                let file = SyncLogFile(url: URL(fileURLWithPath: dir).deletingLastPathComponent().appendingPathComponent("iphone-sync.log"))
+                ep.onLog = { try file.append($0) }
+            }
+            ep.onScoresWanted = { [weak self] in Task { @MainActor in self?.onScoresWanted?() } }
+            ep.onSessions = { [weak self, weak ep] in
+                Task { @MainActor in
+                    guard let self, let ep, self.endpoint === ep else { return }
+                    self.phonesConnected = ep.sessionCount; self.keepAwakeIfNeeded()
+                }
+            }
             ep.onPaired = { [weak self] _ in
                 Task { @MainActor in
                     self?.phones = (try? self?.trust.peers()) ?? []; self?.pairingOpenUntil = nil
                     self?.onPhonePaired?()
                 }
             }
-            let l = MacSyncListener(endpoint: ep)
-            port = try await l.start()
+            // Fixture launches can take another port (`-noop.fixture.syncPort 47801`) while the real app runs.
+            let other = LaunchMode.fixtureStore == nil ? nil : UInt16(exactly: UserDefaults.standard.integer(forKey: "noop.fixture.syncPort"))
+            let port = other.flatMap { $0 == 0 ? nil : $0 } ?? MacSyncListener.defaultPort
+            let l = MacSyncListener(endpoint: ep, port: port, serviceType: LaunchMode.fixtureStore == nil ? MacDiscovery.serviceType : nil)
+            l.onFailed = { [weak self, weak l] error in
+                Task { @MainActor in
+                    guard let self, let l, self.listener === l else { return }
+                    l.stop()
+                    self.listener = nil; self.endpoint = nil; self.receiving = false; self.port = nil
+                    self.phonesConnected = 0; self.keepAwakeIfNeeded()
+                    self.status = "Restarting: \(error.localizedDescription)"
+                    self.startAgain(after: 2)
+                }
+            }
+            self.port = try await l.start()
+            guard wanted else { l.stop(); self.port = nil; return }   // switched off meanwhile
             listener = l; endpoint = ep
             receiving = true; status = "Receiving"
         } catch {
             // Keep the user's choice: a busy port (another copy of NOOP) must not switch receiving off for good.
             status = "Could not start: \(error.localizedDescription)"
+            startAgain(after: 30)
+        }
+    }
+
+    private func startAgain(after seconds: Double) {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+            guard let self, self.wanted, self.listener == nil else { return }
+            await self.setReceiving(true)
+        }
+    }
+
+    // MARK: scoring what a phone sent
+
+    var scoresPending: Bool { endpoint?.scoresPending ?? false }
+    var uploadCount: Int { endpoint?.uploadCount ?? 0 }
+    func markScored(through count: Int) { endpoint?.markScored(through: count) }
+
+    /// Without this the Mac can fall asleep in the middle of a sync that nobody at the keyboard sees.
+    private func keepAwakeIfNeeded() {
+        let need = phonesConnected > 0
+        if need, awake == nil {
+            awake = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .userInitiated],
+                                                          reason: "Syncing with your iPhone")
+        } else if !need, let a = awake {
+            ProcessInfo.processInfo.endActivity(a); awake = nil
         }
     }
 
@@ -178,7 +240,7 @@ final class MacSyncService: ObservableObject {
     }
 
     /// This Mac's IPv4 addresses on the local network, for the user to type on the phone.
-    static func localAddresses() -> [String] {
+    nonisolated static func localAddresses() -> [String] {
         var out: [String] = []
         var ifa: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifa) == 0, let first = ifa else { return [] }

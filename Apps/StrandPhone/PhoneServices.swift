@@ -13,6 +13,7 @@ final class PhoneServices: NSObject, UIApplicationDelegate, ObservableObject {
     let collector = PhoneCollector()
     private(set) lazy var alarms = AlarmController(history: { [sync] in try? await sync.openStore() })
     private let batteryMonitor = BatteryMonitor()
+    private let wifi = WiFiWatcher()
     private var cancellables = Set<AnyCancellable>()
 
     func application(_ application: UIApplication,
@@ -23,10 +24,15 @@ final class PhoneServices: NSObject, UIApplicationDelegate, ObservableObject {
             identifier: AlarmController.wakeCategory,
             actions: [UNNotificationAction(identifier: "up", title: "I'm up")], intentIdentifiers: [])])
 
-        collector.onDataSaved = { [sync] in sync.loadSoon() }
-        // After each strap download, hand the data to the Mac if one is paired (and reachable).
-        collector.onDownloadFinished = { [weak self] in self?.syncIfPaired() }
-        collector.live.onBatteryReading = { [batteryMonitor] in batteryMonitor.ingest($0) }
+        // Strap data goes to the Mac while it downloads and once more at the end.
+        collector.onDataSaved = { [sync] in sync.loadSoon(); sync.autoSync(.dataSaved) }
+        collector.onDownloadFinished = { [sync] in sync.autoSync(.downloadFinished) }
+        collector.live.$historyBusy.removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [sync] in sync.strapDownloading = $0 }.store(in: &cancellables)
+        collector.live.$syncSession.compactMap { $0?.fraction }.removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [sync] in sync.strapProgress($0) }.store(in: &cancellables)
+        collector.live.onBatteryReading = { [batteryMonitor, sync] in batteryMonitor.ingest($0); sync.autoSync(.strapWoke) }
+        sync.askStrap = { [collector] in collector.ble?.requestSync(.foreground) }
 
         alarms.onDuty = { [collector] in collector.active }
         alarms.keepsAwakeOnStream = true
@@ -47,17 +53,18 @@ final class PhoneServices: NSObject, UIApplicationDelegate, ObservableObject {
         alarms.$next.map { _ in () }.merge(with: alarms.$followUpPending.map { _ in () }).receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.refreshBackupNotices() }.store(in: &cancellables)
         alarms.$alarms.dropFirst().removeDuplicates().debounce(for: .seconds(2), scheduler: DispatchQueue.main)
-            .sink { [weak self] _ in self?.syncIfPaired() }.store(in: &cancellables)
+            .sink { [sync] _ in sync.autoSync(.changed) }.store(in: &cancellables)
         collector.$active.dropFirst().removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] on in
             guard let self else { return }
             self.attachAlarms()
             self.alarms.dutyChanged()
             self.refreshBackupNotices()
-            if on { BatteryMonitor.requestAuthorization(); self.syncIfPaired() }   // the Mac's alarms move here now
+            if on { BatteryMonitor.requestAuthorization(); self.sync.autoSync(.changed) }   // the Mac's alarms move here now
         }.store(in: &cancellables)
         sync.shareAlarms = { [weak self] client, store, mac in try await self?.shareAlarms(client, store, mac) }
         attachAlarms()
         Task { await sync.load() }
+        wifi.start { [sync] in sync.autoSync(.joinedWiFi) }
         return true
     }
 
@@ -68,9 +75,10 @@ final class PhoneServices: NSObject, UIApplicationDelegate, ObservableObject {
         alarms.attach(live: collector.live, ble: ble)
     }
 
-    private func syncIfPaired() {
-        guard !sync.macs.isEmpty else { return }
-        Task { await sync.syncNow() }
+    /// NOOP came on screen: bring everything up to date.
+    func opened() {
+        sync.askStrap?()
+        sync.autoSync(.opened)
     }
 
     // MARK: sharing with the Mac

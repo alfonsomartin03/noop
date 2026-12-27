@@ -1001,8 +1001,8 @@ public final class BLEManager: NSObject, ObservableObject {
             backfilling: backfilling || whoop5HistoryActive) else { return }
         // A wake window owns the live stream: an automatic offload now would only interrupt the evidence smart wake
         // reads (history is never live evidence). The data stays on the strap and syncs after the window.
-        if trigger == .periodic, realtimeOwners.contains(AlarmRealtime.owner) {
-            log("Backfill: periodic sync deferred during the alarm's wake window")
+        if trigger == .periodic || trigger == .foreground, realtimeOwners.contains(AlarmRealtime.owner) {
+            log("Backfill: \(trigger) sync deferred during the alarm's wake window")
             return
         }
         let now = Date().timeIntervalSince1970

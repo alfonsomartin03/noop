@@ -283,7 +283,93 @@ final class TransportTests: XCTestCase {
         XCTAssertTrue(try phoneTrust.peers().isEmpty)
     }
 
+    // MARK: discovery
+
+    /// A listener that answers for its own service type, so a real NOOP on the network can't join the test.
+    private func advertise(_ mac: MacSyncEndpoint) async throws -> (listener: MacSyncListener, type: String) {
+        let type = "_nooptest\(Int.random(in: 10_000...99_999))._tcp"
+        let l = MacSyncListener(endpoint: mac, port: 0, serviceType: type)
+        _ = try await l.start()
+        return (l, type)
+    }
+
+    private func finder(_ type: String) -> () async throws -> [() async throws -> ByteStream] {
+        { try await MacDiscovery.find(type: type).map { mac in { try await NWByteStream.connect(to: mac) } } }
+    }
+
+    func testPairsAndSyncsWithAMacFoundOnTheNetwork() async throws {
+        let mac = makeMac()
+        mac.addresses = { ["192.168.1.20", "8.8.8.8"] }
+        let (l, type) = try await advertise(mac)
+        defer { l.stop() }
+        let p = PhoneSyncClient(identity: phoneID, trust: phoneTrust, hosts: [], discover: finder(type)) { _ in throw ChannelError.closed }
+        try await pairBoth(mac, p)
+        try await collect(3)
+        let r = try await PhoneOutbox(store: phoneStore).sync(over: p)
+        XCTAssertEqual(r.confirmed, [1])
+        try await p.refreshScores(into: phoneStore)
+        XCTAssertNil(p.reachedHost, "found, so no saved address was used")
+        XCTAssertEqual(p.macAddresses, ["192.168.1.20"], "only addresses inside a private network are kept")
+        p.disconnect()
+    }
+
+    func testReceivesEvenWhenItCannotAnnounceItself() async throws {
+        let mac = makeMac()
+        let l = MacSyncListener(endpoint: mac, port: 0, serviceType: "not a service type")
+        let port = try await l.start()
+        defer { l.stop() }
+        try await pairBoth(mac, PhoneSyncClient(identity: phoneID, trust: phoneTrust) {
+            try await NWByteStream.connect(host: "127.0.0.1", port: port)
+        })
+    }
+
+    func testStopsAnsweringWhenItStopsReceiving() async throws {
+        let (l, type) = try await advertise(makeMac())
+        let before = try await MacDiscovery.find(type: type)
+        XCTAssertEqual(before.count, 1)
+        l.stop()
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let after = try await MacDiscovery.find(type: type, timeout: 1)
+        XCTAssertTrue(after.isEmpty)
+    }
+
+    func testAMacThatIsFoundButNotPairedIsSkipped() async throws {
+        let mac = makeMac(), stranger = MacSyncEndpoint(identity: DeviceIdentity(), trust: InMemoryTrustStore(),
+            ingestor: MacArchiveIngestor(store: macStore) { _, _ in }, macName: "Other") { _ in true }
+        try await pairBoth(mac, makePhone(mac))
+        try await collect(3)
+        func to(_ m: MacSyncEndpoint) -> () async throws -> ByteStream {
+            { let (p, q) = MemoryPipe.pair(); Task { await m.serve(q) }; return p }
+        }
+        let p = PhoneSyncClient(identity: phoneID, trust: phoneTrust, hosts: ["x"], discover: { [to(stranger)] }) { _ in try await to(mac)() }
+        let r = try await PhoneOutbox(store: phoneStore).sync(over: p)
+        XCTAssertEqual(r.confirmed, [1])
+        XCTAssertEqual(p.reachedHost, "x")
+    }
+
+    func testSavedAddressStillWorksWhenDiscoveryIsBlockedAndTheReasonIsKept() async throws {
+        let mac = makeMac()
+        try await pairBoth(mac, makePhone(mac))
+        let blocked: () async throws -> [() async throws -> ByteStream] = { throw ChannelError.localNetworkDenied }
+        let ok = PhoneSyncClient(identity: phoneID, trust: phoneTrust, hosts: ["x"], discover: blocked) { _ in
+            let (p, m) = MemoryPipe.pair(); Task { await mac.serve(m) }; return p
+        }
+        try await ok.refreshScores(into: phoneStore)
+        let no = PhoneSyncClient(identity: phoneID, trust: phoneTrust, hosts: ["x"], discover: blocked) { _ in throw ChannelError.closed }
+        do { try await no.refreshScores(into: phoneStore); XCTFail("unreachable") } catch {
+            XCTAssertEqual(error as? ChannelError, .localNetworkDenied)
+        }
+        let none = PhoneSyncClient(identity: phoneID, trust: phoneTrust, hosts: [], discover: { [] }) { _ in throw ChannelError.closed }
+        do { try await none.refreshScores(into: phoneStore); XCTFail("unreachable") } catch {
+            XCTAssertEqual(error as? ChannelError, .macNotFound)
+        }
+    }
+
     func testHostsToTry() {
+        XCTAssertEqual(MacHosts.candidates(saved: "a.local", learned: nil, pairedNames: [], addresses: ["10.0.0.2", "1.1.1.1", "x"]),
+                       ["a.local", "10.0.0.2"])
+        for ok in ["192.168.1.1", "172.16.0.1", "10.1.2.3"] { XCTAssertTrue(MacHosts.isPrivateIPv4(ok), ok) }
+        for bad in ["172.32.0.1", "192.168.1", "192.168.1.256", "127.0.0.1", ""] { XCTAssertFalse(MacHosts.isPrivateIPv4(bad), bad) }
         XCTAssertEqual(MacHosts.candidates(saved: " 192.168.1.20 ", learned: "", pairedNames: ["Sam’s MacBook Pro"]),
                        ["192.168.1.20", "Sams-MacBook-Pro.local"])
         XCTAssertEqual(MacHosts.candidates(saved: "studio-2.local", learned: "Studio-2.local", pairedNames: ["Studio"]),
@@ -560,5 +646,152 @@ final class TransportTests: XCTestCase {
         try await collect(5)
         let r = try await PhoneOutbox(store: phoneStore).sync(over: phone)
         XCTAssertEqual(r.confirmed, [1])
+    }
+
+    // MARK: one connection, lost connections, scores that follow
+
+    /// Counts connections; `current` is the phone's end of the latest one.
+    private final class Dialer {
+        var count = 0
+        var current: MemoryPipe?
+        func client(_ t: TransportTests, _ mac: MacSyncEndpoint) -> PhoneSyncClient {
+            PhoneSyncClient(identity: t.phoneID, trust: t.phoneTrust) {
+                let (p, m) = MemoryPipe.pair()
+                self.count += 1; self.current = p
+                Task { await mac.serve(m) }
+                return p
+            }
+        }
+    }
+
+    func testAConnectionThatDiedBetweenRequestsIsReplacedAtOnce() async throws {
+        let mac = makeMac()
+        try await pairBoth(mac, makePhone(mac))
+        let d = Dialer(), phone = d.client(self, mac)
+        try await collect(3)
+        _ = try await PhoneOutbox(store: phoneStore).sync(over: phone)
+        try await phone.refreshScores(into: phoneStore)
+        XCTAssertEqual(d.count, 1, "one connection for the whole sync")
+        d.current?.close()
+        try await phoneStore.insert(Streams(hr: [HRSample(ts: 100, bpm: 60)]), deviceId: "my-whoop")
+        let r = try await PhoneOutbox(store: phoneStore).sync(over: phone)
+        XCTAssertNil(r.stoppedAt)
+        XCTAssertEqual(d.count, 2)
+        let counts = try await macStore.storageStats_rowCountsForTest()
+        XCTAssertEqual(counts.hr, 4)
+    }
+
+    func testACancelledClientStopsAndDoesNotReconnect() async throws {
+        let mac = makeMac()
+        try await pairBoth(mac, makePhone(mac))
+        let d = Dialer(), phone = d.client(self, mac)
+        try await phone.refreshScores(into: phoneStore)
+        phone.cancel()
+        do { try await phone.refreshScores(into: phoneStore); XCTFail("must stop") } catch {}
+        XCTAssertEqual(d.count, 1)
+    }
+
+    func testARefusalKeepsTheConnection() async throws {
+        let mac = makeMac()
+        try await pairBoth(mac, makePhone(mac))
+        let d = Dialer(), phone = d.client(self, mac)
+        do { _ = try await phone.shareAlarms(AlarmShare(adopted: false, alarms: [], ownsStrapSlot: false, history: [])); XCTFail("not available") }
+        catch { guard case ChannelError.remote = error else { return XCTFail("\(error)") } }
+        try await phone.refreshScores(into: phoneStore)
+        XCTAssertEqual(d.count, 1)
+    }
+
+    func testThePhoneIsToldWhenScoresAreStillToCome() async throws {
+        let mac = makeMac(), phone = makePhone(mac)
+        var asked = 0
+        mac.onScoresWanted = { asked += 1 }
+        try await pairBoth(mac, phone)
+        try await phone.refreshScores(into: phoneStore)
+        XCTAssertFalse(phone.scoresPending); XCTAssertEqual(asked, 0)
+        try await collect(3)
+        _ = try await PhoneOutbox(store: phoneStore).sync(over: phone)
+        try await phone.refreshScores(into: phoneStore)
+        XCTAssertTrue(phone.scoresPending); XCTAssertEqual(asked, 1)
+        // Another batch arrives while the first is being scored: not ready until that one is scored too.
+        let first = mac.uploadCount
+        try await phoneStore.insert(Streams(hr: [HRSample(ts: 100, bpm: 60)]), deviceId: "my-whoop")
+        _ = try await PhoneOutbox(store: phoneStore).sync(over: phone)
+        mac.markScored(through: first)
+        try await phone.refreshScores(into: phoneStore)
+        XCTAssertTrue(phone.scoresPending)
+        try await score(["2026-12-27"], recovery: 70)
+        mac.markScored(through: mac.uploadCount)
+        let changed = try await phone.refreshScores(into: phoneStore)
+        XCTAssertEqual(changed, 1); XCTAssertFalse(phone.scoresPending)
+    }
+
+    func testProgressReachesTheEndOnlyWhenEverythingIsConfirmed() async throws {
+        let mac = makeMac(), phone = makePhone(mac)
+        try await pairBoth(mac, phone)
+        try await collect(20_000)
+        let lock = NSLock(); var seen: [Double] = []
+        let r = try await PhoneOutbox(store: phoneStore, maxRowsPerTable: 10_000).sync(over: phone) { f in
+            lock.lock(); seen.append(f); lock.unlock()
+        }
+        XCTAssertEqual(r.confirmed, [1, 2])
+        XCTAssertGreaterThan(seen.count, 3)
+        XCTAssertEqual(seen, seen.sorted())
+        XCTAssertEqual(seen.last, 1); XCTAssertEqual(seen.filter { $0 == 1 }.count, 1)
+    }
+
+    func testReceiverReportsConnectedPhones() async throws {
+        // Pinned directly: a pairing connection would count too.
+        try macTrust.pin(TrustedPeer(publicKey: phoneID.publicKey, name: "Phone", pairedAt: 0))
+        try phoneTrust.pin(TrustedPeer(publicKey: macID.publicKey, name: "Mac", pairedAt: 0))
+        let mac = makeMac(), phone = makePhone(mac)
+        let gone = expectation(description: "phone left")
+        mac.onSessions = { [unowned mac] in if mac.sessionCount == 0 { gone.fulfill() } }
+        try await phone.refreshScores(into: phoneStore)
+        XCTAssertEqual(mac.sessionCount, 1)
+        phone.disconnect()
+        await fulfillment(of: [gone], timeout: 5)
+        XCTAssertEqual(mac.sessionCount, 0)
+    }
+
+    // MARK: the phone's log
+
+    func testThePhonesLogReachesTheMacOnceAndWaitsUntilItIsSaved() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let mac = makeMac(), phone = makePhone(mac), log = SyncLog(url: dir.appendingPathComponent("phone.json"))
+        try await pairBoth(mac, phone)
+        phone.log = log
+        log.add("failed: line one\nline two")
+        try await phone.refreshScores(into: phoneStore)          // a Mac that doesn't take logs
+        XCTAssertTrue(log.waiting.contains { $0.event.hasPrefix("failed") })
+        struct DiskFull: Error {}
+        mac.onLog = { _ in throw DiskFull() }
+        try await phone.refreshScores(into: phoneStore)
+        XCTAssertFalse(log.waiting.isEmpty)
+        let file = SyncLogFile(url: dir.appendingPathComponent("mac/iphone-sync.log"))
+        mac.onLog = { try file.append($0) }
+        try await phone.refreshScores(into: phoneStore)
+        XCTAssertTrue(log.waiting.isEmpty)
+        let lines = try String(contentsOf: file.url, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.filter { $0.hasSuffix("failed: line one line two") }.count, 1)
+        // Kept across launches, with ids that never repeat.
+        let last = lines.count
+        log.add("later")
+        let again = SyncLog(url: dir.appendingPathComponent("phone.json"))
+        XCTAssertEqual(again.waiting.map(\.event), ["later"])
+        XCTAssertGreaterThan(last, 0)
+    }
+
+    func testLogsStayBounded() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = SyncLog(url: dir.appendingPathComponent("p.json"))
+        for i in 0..<(SyncLog.limit + 5) { log.add("\(i)") }
+        XCTAssertEqual(log.waiting.first?.event, "5"); XCTAssertEqual(log.waiting.count, SyncLog.perRequest)
+        let file = SyncLogFile(url: dir.appendingPathComponent("m.log"), maxBytes: 100)
+        for _ in 0..<5 { try file.append(log.waiting) }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted(), ["m.log", "m.log.old", "p.json"])
     }
 }

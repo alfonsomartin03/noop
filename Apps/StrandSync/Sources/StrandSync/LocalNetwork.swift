@@ -3,7 +3,8 @@ import Network
 
 // LocalNetwork.swift — TCP plumbing for the sync session (#79). Encryption and authentication are the session's job
 // (`SecureChannel.swift`); this file only moves bytes. The Mac listens only while the user has started the receiver;
-// the phone connects to an address the user entered, or to the paired Mac's name (`MacHosts`). Nothing is advertised.
+// the phone connects to an address the user entered, or to one where the paired Mac was before (`MacHosts`), or
+// to a Mac that answers for NOOP on the network while it listens (`MacDiscovery`).
 
 /// A `ByteStream` over an `NWConnection`.
 public final class NWByteStream: ByteStream {
@@ -14,7 +15,12 @@ public final class NWByteStream: ByteStream {
 
     /// Opens a TCP connection to `host:port` (the Mac's address on the local network).
     public static func connect(host: String, port: UInt16, timeout: TimeInterval = 10) async throws -> NWByteStream {
-        let c = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: parameters())
+        try await connect(to: .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!), timeout: timeout)
+    }
+
+    /// Opens a TCP connection to a Mac that `MacDiscovery` found.
+    public static func connect(to endpoint: NWEndpoint, timeout: TimeInterval = 5) async throws -> NWByteStream {
+        let c = NWConnection(to: endpoint, using: parameters())
         try await ready(c, timeout: timeout)
         return NWByteStream(connection: c)
     }
@@ -81,11 +87,16 @@ public final class NWByteStream: ByteStream {
 public final class MacSyncListener {
     let endpoint: MacSyncEndpoint
     let requestedPort: UInt16
+    private let serviceType: String?
     private var listener: NWListener?
+    private var announcer: MacAnnouncer?
+    /// It was listening and the system ended that (e.g. after sleep or a network change).
+    public var onFailed: ((Error) -> Void)?
 
     /// `port` 0 picks a free port (tests); the app uses a fixed one so the phone can remember it.
-    public init(endpoint: MacSyncEndpoint, port: UInt16 = MacSyncListener.defaultPort) {
-        self.endpoint = endpoint; requestedPort = port
+    /// `serviceType` makes it also answer phones looking for that service.
+    public init(endpoint: MacSyncEndpoint, port: UInt16 = MacSyncListener.defaultPort, serviceType: String? = nil) {
+        self.endpoint = endpoint; requestedPort = port; self.serviceType = serviceType
     }
 
     public static let defaultPort: UInt16 = 47_800
@@ -98,21 +109,32 @@ public final class MacSyncListener {
             c.start(queue: .global(qos: .utility))
             Task { await endpoint.serve(NWByteStream(connection: c)) }
         }
-        return try await withCheckedThrowingContinuation { (k: CheckedContinuation<UInt16, Error>) in
+        let port = try await withCheckedThrowingContinuation { (k: CheckedContinuation<UInt16, Error>) in
             let once = Once()
-            l.stateUpdateHandler = { state in
+            l.stateUpdateHandler = { [weak self, weak l] state in
                 switch state {
-                case .ready: once.run { k.resume(returning: l.port?.rawValue ?? 0) }
-                case .failed(let e): once.run { k.resume(throwing: e) }
+                case .ready: once.run { k.resume(returning: l?.port?.rawValue ?? 0) }
+                case .failed(let e):
+                    var starting = false
+                    once.run { starting = true; k.resume(throwing: e) }
+                    if !starting { self?.onFailed?(e) }
                 case .cancelled: once.run { k.resume(throwing: ChannelError.closed) }
                 default: break
                 }
             }
             l.start(queue: .global(qos: .utility))
         }
+        if let serviceType {
+            announcer = MacAnnouncer(type: serviceType, port: port)
+            announcer?.start()
+        }
+        return port
     }
 
-    public func stop() { listener?.cancel(); listener = nil }
+    public func stop() {
+        announcer?.stop(); announcer = nil
+        listener?.cancel(); listener = nil
+    }
 }
 
 /// Runs a block at most once (continuations must be resumed exactly once).

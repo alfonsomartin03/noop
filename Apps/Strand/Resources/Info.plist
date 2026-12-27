@@ -26,5 +26,11 @@
 	<string>13.0</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>NOOP connects directly to your WHOOP strap over Bluetooth to read heart rate, R-R intervals, battery, and sensor data locally on your Mac. Nothing leaves your device.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_noop-sync._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>NOOP lets your paired iPhone find this Mac on your network and send it your strap data. Nothing goes to the internet.</string>
 </dict>
 </plist>
