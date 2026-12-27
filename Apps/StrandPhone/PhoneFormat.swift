@@ -14,7 +14,7 @@ enum PhoneFormat {
     static func whole(_ v: Double) -> String { "\(Int(v.rounded()))" }
     static func one(_ v: Double) -> String { String(format: "%.1f", v) }
 
-    /// Clock time on that day's display clock (`utcOffsetMin` from the Mac); this iPhone's zone for older summaries.
+    /// Clock time on that day's display clock (`utcOffsetMin`); this iPhone's zone when it wasn't recorded.
     static func time(_ ts: Double, utcOffsetMin: Double?) -> String {
         var style = Date.FormatStyle(date: .omitted, time: .shortened)
         if let m = utcOffsetMin, let z = TimeZone(secondsFromGMT: Int(m) * 60) { style.timeZone = z }
@@ -31,8 +31,8 @@ enum PhoneFormat {
 
     static func strainWord(_ v: Double) -> String {
         switch v {
-        case ..<6:  return "Light"
-        case ..<10: return "Moderate"
+        case ..<6:  return "Light load"
+        case ..<10: return "Moderate load"
         case ..<14: return "Strenuous"
         default:    return "All out"
         }
@@ -60,6 +60,22 @@ enum PhoneFormat {
         return ScoreHistory.noon(day, calendar: PhoneDays.cal)?.formatted(.dateTime.day().month(.wide).year()) ?? day
     }
 
+    /// A night belongs to the day it ends on: "Mon 30 Nov → Tue 1 Dec".
+    static func nightName(_ day: String) -> String {
+        guard let end = ScoreHistory.noon(day, calendar: PhoneDays.cal), let start = PhoneDays.cal.date(byAdding: .day, value: -1, to: end) else { return day }
+        let f = Date.FormatStyle.dateTime.weekday(.abbreviated).day().month(.abbreviated)
+        return "\(start.formatted(f)) → \(end.formatted(f))"
+    }
+
+    /// Minutes after midnight as a clock time.
+    static func clock(_ minutes: Int) -> String {
+        PhoneDays.cal.date(from: DateComponents(year: 2001, month: 1, day: 1, hour: minutes / 60, minute: minutes % 60))?
+            .formatted(date: .omitted, time: .shortened) ?? "—"
+    }
+
+    /// "None" rather than "0m" of debt.
+    static func debt(_ minutes: Double) -> String { minutes.rounded() < 1 ? "None" : hm(minutes) }
+
     static func dayLong(_ day: String) -> String {
         ScoreHistory.noon(day, calendar: PhoneDays.cal)?.formatted(.dateTime.weekday(.wide).day().month(.wide)) ?? day
     }
@@ -82,7 +98,7 @@ enum PhoneFormat {
     }
 }
 
-/// The phone's calendar: days are the Mac's labels, never re-zoned. Built on use, since a stored one would keep the zone
+/// The phone's calendar: days are the labels they were scored under, never re-zoned. Built on use, since a stored one would keep the zone
 /// the app launched in.
 enum PhoneDays {
     static var cal: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = .current; c.firstWeekday = 2; return c }

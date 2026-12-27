@@ -111,14 +111,15 @@ final class PhoneOutboxTests: XCTestCase {
 
     func testCollectUploadConfirmDeleteAndScoresStayVisible() async throws {
         try await collect(1...100)
-        let t0 = Date(timeIntervalSince1970: 2_000_000)
-        let outbox = PhoneOutbox(store: phone, deletionGrace: 3600)
-        _ = try await outbox.sync(over: transport(), now: t0)
+        let outbox = PhoneOutbox(store: phone)
+        var deleted = try await outbox.cleanUp(keepFrom: 1_000)
+        XCTAssertEqual(deleted, 0, "the Mac has nothing yet")
+        _ = try await outbox.sync(over: transport())
         try await phone.cacheSummaries([DailySummary(day: "2026-11-27", revision: 1, changedAt: 1, values: ["recovery": 70],
                                                      coverage: [:], removed: false)])
-        var deleted = try await outbox.cleanUp(now: t0.addingTimeInterval(60))
-        XCTAssertEqual(deleted, 0, "inside the grace period")
-        deleted = try await outbox.cleanUp(now: t0.addingTimeInterval(3600))
+        deleted = try await outbox.cleanUp(keepFrom: 50)
+        XCTAssertEqual(deleted, 0, "a kept day still needs part of the batch")
+        deleted = try await outbox.cleanUp(keepFrom: 1_000)
         XCTAssertEqual(deleted, 99)
         let phoneRows = try await phone.storageStats_rowCountsForTest().hr
         let macRows = try await mac.storageStats_rowCountsForTest().hr
@@ -130,7 +131,7 @@ final class PhoneOutboxTests: XCTestCase {
 
     func testAMacRestoredFromBackupGetsConfirmedBatchesAgainBeforeTheyAreDeleted() async throws {
         let t0 = Date(timeIntervalSince1970: 2_000_000)
-        let outbox = PhoneOutbox(store: phone, deletionGrace: 3600)
+        let outbox = PhoneOutbox(store: phone)
         try await collect(1...10)
         _ = try await outbox.sync(over: transport(), now: t0)                  // batch 1 confirmed, still on the phone
         _ = try await mac.bumpSyncArchiveGeneration()                          // the Mac was restored from a backup

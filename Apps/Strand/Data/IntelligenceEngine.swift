@@ -45,10 +45,12 @@ final class IntelligenceEngine: ObservableObject {
         recomputedDays.subtract(taken)
         return taken
     }
+    /// Their detail couldn't be saved: they wait for the next pass.
+    func putBackRecomputedDays(_ days: Set<String>) { recomputedDays.formUnion(days) }
 
     /// v5: strain and its zones cover awake time only (confident sleep and naps excluded); energy on supported seconds.
     /// v6 (#113): load records also store per-BPM seconds so custom display zones cover all history. Scores are unchanged.
-    static let scoringVersion = 6
+    static let scoringVersion = DeviceScoring.version   // the iPhone scores by the same rules
     private static let scoringVersionKey = "scoringVersionApplied"
 
     /// Days recomputed in one transaction of a re-score. Each batch commits on its own, so an interruption keeps them
@@ -96,10 +98,8 @@ final class IntelligenceEngine: ObservableObject {
 
     /// One scoring pass off the main actor. Bumps nothing and touches no screen when no day needed work.
     private func score(store: WhoopStore, maxDays: Int, batch: Int? = nil) async throws -> ScoringOutcome {
-        let request = ScoringRequest(rawId: deviceId,
-                                     profile: UserProfile(weightKg: profile.weightKg, heightCm: profile.heightCm,
-                                                          age: Double(profile.age), sex: profile.sex),
-                                     maxHROverride: profile.hrMaxOverride > 0 ? Double(profile.hrMaxOverride) : nil,
+        let inputs = profile.scoringProfile
+        let request = ScoringRequest(rawId: deviceId, profile: inputs.body, maxHROverride: inputs.declaredMaxHR,
                                      scoringVersion: Self.scoringVersion, now: Int(Date().timeIntervalSince1970),
                                      maxDays: maxDays, maxRecomputedDays: batch)
         return try await Task.detached(priority: .utility) {

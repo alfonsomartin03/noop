@@ -202,8 +202,8 @@ private struct PhoneAlarmEditor: View {
                         Stepper("Up to \(draft.mode.windowMin) min earlier", value: window, in: AlarmSpec.windowRange, step: 5)
                     }
                 } footer: {
-                    if case .sleepGoal = draft.mode {
-                        Text("This alarm waits for a sleep goal, which only the Mac can measure. From this iPhone it rings at the latest time. Turn smart wake off and on to use heart rate instead.")
+                    if case .sleepGoal(let percent, _) = draft.mode {
+                        Text("Rings early once you've slept \(percent)% of your sleep need, otherwise at the latest time. This iPhone works that out from your strap's data, so it needs a recent download. Turn smart wake off and on to use heart rate instead.")
                     } else {
                         Text("Rings early when your heart rate stays above its sleeping level for about a minute, otherwise at the latest time. This is an estimate, not a measured sleep stage.")
                     }

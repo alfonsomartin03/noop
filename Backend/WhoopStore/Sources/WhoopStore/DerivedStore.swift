@@ -66,11 +66,15 @@ public struct DayScoreRow: Equatable, Sendable {
     public let finalized: Bool
     /// False for a day with too little data, so it isn't re-read on every run.
     public let hasResult: Bool
+    /// Unix seconds; nil for rows from before it was recorded.
+    public let scoredAt: Int?
     public init(day: String, algorithmKey: String, configKey: String, inputRevision: Int, calibrationKey: String,
-                baselineKey: String, knownSessionsKey: String, rangeStart: Int, rangeEnd: Int, finalized: Bool, hasResult: Bool) {
+                baselineKey: String, knownSessionsKey: String, rangeStart: Int, rangeEnd: Int, finalized: Bool, hasResult: Bool,
+                scoredAt: Int? = nil) {
         self.day = day; self.algorithmKey = algorithmKey; self.configKey = configKey; self.inputRevision = inputRevision
         self.calibrationKey = calibrationKey; self.baselineKey = baselineKey; self.knownSessionsKey = knownSessionsKey
         self.rangeStart = rangeStart; self.rangeEnd = rangeEnd; self.finalized = finalized; self.hasResult = hasResult
+        self.scoredAt = scoredAt
     }
 }
 
@@ -146,20 +150,22 @@ extension WhoopStore {
                     VALUES (?, ?, ?, ?, ?, ?)
                     """, arguments: [deviceId, r.day, r.scope, r.startTs, r.algorithmVersion, r.payload])
             }
-            for s in batch.scoreStates {
-                try db.execute(sql: """
-                    INSERT OR REPLACE INTO dayScoreState (deviceId, day, algorithmKey, configKey, inputRevision, calibrationKey,
-                        baselineKey, knownSessionsKey, rangeStart, rangeEnd, finalized, hasResult)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, arguments: [deviceId, s.day, s.algorithmKey, s.configKey, s.inputRevision, s.calibrationKey, s.baselineKey,
-                                     s.knownSessionsKey, s.rangeStart, s.rangeEnd, s.finalized, s.hasResult])
-            }
+            for s in batch.scoreStates { try Self.writeScoreState(db, s, deviceId: deviceId) }
             for (name, value) in batch.cursors {
                 try db.execute(sql: """
                     INSERT INTO cursors (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value
                     """, arguments: [name, value])
             }
         }
+    }
+
+    static func writeScoreState(_ db: Database, _ s: DayScoreRow, deviceId: String) throws {
+        try db.execute(sql: """
+            INSERT OR REPLACE INTO dayScoreState (deviceId, day, algorithmKey, configKey, inputRevision, calibrationKey,
+                baselineKey, knownSessionsKey, rangeStart, rangeEnd, finalized, hasResult, scoredAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, arguments: [deviceId, s.day, s.algorithmKey, s.configKey, s.inputRevision, s.calibrationKey, s.baselineKey,
+                             s.knownSessionsKey, s.rangeStart, s.rangeEnd, s.finalized, s.hasResult, s.scoredAt])
     }
 
     static func copyDerived(_ db: Database, deviceId: String, archiveId: String) throws {
@@ -180,18 +186,20 @@ extension WhoopStore {
     }
 
     public func dayScoreStates(deviceId: String) async throws -> [String: DayScoreRow] {
-        try syncRead { db in
-            var out: [String: DayScoreRow] = [:]
-            for r in try Row.fetchAll(db, sql: "SELECT * FROM dayScoreState WHERE deviceId = ?", arguments: [deviceId]) {
-                let s = DayScoreRow(day: r["day"], algorithmKey: r["algorithmKey"], configKey: r["configKey"],
-                                    inputRevision: r["inputRevision"], calibrationKey: r["calibrationKey"],
-                                    baselineKey: r["baselineKey"], knownSessionsKey: r["knownSessionsKey"],
-                                    rangeStart: r["rangeStart"], rangeEnd: r["rangeEnd"], finalized: r["finalized"],
-                                    hasResult: r["hasResult"])
-                out[s.day] = s
-            }
-            return out
+        try syncRead { db in try Self.scoreStates(db, deviceId: deviceId) }
+    }
+
+    static func scoreStates(_ db: Database, deviceId: String) throws -> [String: DayScoreRow] {
+        var out: [String: DayScoreRow] = [:]
+        for r in try Row.fetchAll(db, sql: "SELECT * FROM dayScoreState WHERE deviceId = ?", arguments: [deviceId]) {
+            let s = DayScoreRow(day: r["day"], algorithmKey: r["algorithmKey"], configKey: r["configKey"],
+                                inputRevision: r["inputRevision"], calibrationKey: r["calibrationKey"],
+                                baselineKey: r["baselineKey"], knownSessionsKey: r["knownSessionsKey"],
+                                rangeStart: r["rangeStart"], rangeEnd: r["rangeEnd"], finalized: r["finalized"],
+                                hasResult: r["hasResult"], scoredAt: r["scoredAt"])
+            out[s.day] = s
         }
+        return out
     }
 
     /// Highest rowid of each scoring stream. Streams are insert-only, so a rowid past a saved mark is exactly a new row.
@@ -248,18 +256,20 @@ extension WhoopStore {
 
     /// Provenance rows for days in [from, to] (YYYY-MM-DD, inclusive), ordered by day then key.
     public func provenance(deviceId: String, from: String, to: String) async throws -> [ProvenanceRecord] {
-        try syncRead { db in
-            try Row.fetchAll(db, sql: """
-                SELECT * FROM metricProvenance WHERE deviceId = ? AND day >= ? AND day <= ? ORDER BY day, key
-                """, arguments: [deviceId, from, to]).map { r in
-                let reasons: String = r["exclusionReasons"]
-                return ProvenanceRecord(day: r["day"], key: r["key"], definition: r["definition"], unit: r["unit"],
-                                        source: r["source"], hardware: r["hardware"],
-                                        algorithmVersion: r["algorithmVersion"], context: r["context"],
-                                        aggregation: r["aggregation"], coverage: r["coverage"],
-                                        exclusionReasons: reasons.isEmpty ? [] : reasons.components(separatedBy: "\u{1F}"),
-                                        scoringVersion: r["scoringVersion"])
-            }
+        try syncRead { db in try Self.provenanceRows(db, deviceId: deviceId, from: from, to: to) }
+    }
+
+    static func provenanceRows(_ db: Database, deviceId: String, from: String, to: String) throws -> [ProvenanceRecord] {
+        try Row.fetchAll(db, sql: """
+            SELECT * FROM metricProvenance WHERE deviceId = ? AND day >= ? AND day <= ? ORDER BY day, key
+            """, arguments: [deviceId, from, to]).map { r in
+            let reasons: String = r["exclusionReasons"]
+            return ProvenanceRecord(day: r["day"], key: r["key"], definition: r["definition"], unit: r["unit"],
+                                    source: r["source"], hardware: r["hardware"],
+                                    algorithmVersion: r["algorithmVersion"], context: r["context"],
+                                    aggregation: r["aggregation"], coverage: r["coverage"],
+                                    exclusionReasons: reasons.isEmpty ? [] : reasons.components(separatedBy: "\u{1F}"),
+                                    scoringVersion: r["scoringVersion"])
         }
     }
 

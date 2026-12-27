@@ -132,6 +132,8 @@ extension WhoopStore {
             }
             try db.execute(sql: "UPDATE syncOutbox SET deletedAt = ?, tsLo = ?, tsHi = ? WHERE sequence = ?",
                            arguments: [Int(now.timeIntervalSince1970), lo, hi, sequence])
+            try db.execute(sql: "UPDATE syncOutbox SET tailDeletedAt = deletedAt WHERE sequence = ?", arguments: [sequence])
+            if let hi { try Self.raiseRawFloor(db, to: min(hi, Int(now.timeIntervalSince1970)) + 1) }
             return deleted
         }
     }

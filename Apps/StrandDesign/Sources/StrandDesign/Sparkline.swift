@@ -124,6 +124,7 @@ public struct Sparkline: View {
                 case .ended: hoverX = nil
                 }
             }
+            .modifier(TouchScrub(enabled: showsHover) { hoverX = $0?.x })
         }
     }
 

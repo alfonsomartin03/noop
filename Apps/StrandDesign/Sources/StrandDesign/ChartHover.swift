@@ -153,6 +153,38 @@ struct CrosshairRule: View {
     }
 }
 
+// MARK: - Touch
+
+/// Touch in place of hover on the iPhone: tap reads that point (tap it again to clear), press and slide reads along the
+/// chart. A plain swipe still scrolls the page. Does nothing on the Mac, which hovers.
+public struct TouchScrub: ViewModifier {
+    let enabled: Bool
+    let read: (CGPoint?) -> Void
+    #if os(iOS)
+    @State private var shown: CGPoint?
+    #endif
+    public init(enabled: Bool = true, _ read: @escaping (CGPoint?) -> Void) { self.enabled = enabled; self.read = read }
+
+    public func body(content: Content) -> some View {
+        #if os(iOS)
+        if enabled {
+            content
+                .onTapGesture(coordinateSpace: .local) { p in
+                    let again = shown.map { abs($0.x - p.x) < 14 } ?? false
+                    shown = again ? nil : p
+                    read(shown)
+                }
+                .gesture(LongPressGesture(minimumDuration: 0.15).sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+                    .onChanged { v in if case .second(true, let d?) = v { shown = d.location; read(d.location) } })
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 // MARK: - Highlighted point dot
 
 /// A small accented dot used to mark the highlighted sample on a line.

@@ -20,7 +20,7 @@ Primary navigation is a floating pill with Today, Recovery, Sleep and Strain (‚å
 
 For a plain-language overview of completed work, hardware evidence, and open research, see [project progress](docs/PROJECT_PROGRESS.md).
 
-GitHub releases include a Mac disk image. The iPhone companion, first released with 3.0.0, is installed from source with Xcode ([steps](docs/BUILD.md#iphone-companion)). It holds the strap link, runs the alarms, transfers data to a paired Mac over the local network, and shows the daily summaries scored on the Mac in five tabs: Today, Recovery, Sleep, Strain and History.
+GitHub releases include a Mac disk image. The iPhone companion, first released with 3.0.0, is installed from source with Xcode ([steps](docs/BUILD.md#iphone-companion)). It holds the strap link, calculates recovery, sleep and strain itself as data arrives, keeps the last 10 days, runs the alarms and hands all raw data to a paired Mac over the local network. Its tabs are Today, Recovery, Sleep, Strain and Trends.
 
 ## Build and run
 
@@ -50,7 +50,7 @@ NOOP estimates and imported WHOOP scores have separate provenance. Imported scor
 | Backend algorithms and data | [Backend](Backend) contains decoding, storage, import parsing and scoring | [Backend issues](https://github.com/alfonsomartin03/noop/issues?q=is%3Aissue+is%3Aopen+label%3Aarea%3Abackend) |
 | Apps and device communication | [Apps](Apps) contains macOS, iPhone, shared UI, Bluetooth collection and local sync | [App and device issues](https://github.com/alfonsomartin03/noop/issues?q=is%3Aissue+is%3Aopen+label%3Aarea%3Aapp-device) |
 
-Both workstreams use the same repository. Shared models and storage live in Backend, and Apps depends on those packages. The Mac schedules scoring and produces the summaries the iPhone displays. `Tools/` contains diagnostics and replay tools, and `project.yml` defines both Xcode app targets.
+Both workstreams use the same repository. Shared models and storage live in Backend, and Apps depends on those packages. Both apps score with the same Backend code; the Mac keeps the full raw archive. `Tools/` contains diagnostics and replay tools, and `project.yml` defines both Xcode app targets.
 
 Start with [contributing](docs/CONTRIBUTING.md), [architecture](docs/ARCHITECTURE.md), and the [documentation index](docs/README.md).
 

@@ -400,8 +400,8 @@ private struct IPhoneSyncSection: View {
 
     var body: some View {
         SettingsSection(icon: "iphone", title: "iPhone sync",
-                        subtitle: "A paired iPhone can collect from your strap and hand the data to this Mac, which keeps it and scores it. Works on your local network only.",
-                        footer: "Data from the iPhone travels encrypted and only to phones you paired here. The iPhone deletes its copy two days after this Mac confirms it, so this Mac then holds the only copy: keep a backup (Settings ▸ Sync & data). After restoring a backup, the iPhone sends again whatever it still has.") {
+                        subtitle: "A paired iPhone can collect from your strap and send the data to this Mac, which keeps all of it. Both devices calculate the same scores. Works on your local network only.",
+                        footer: "Data from the iPhone travels encrypted and only to phones you paired here. The iPhone keeps 10 days and deletes older data only after this Mac has confirmed it, so this Mac then holds the only copy: keep a backup (Settings ▸ Sync & data). After restoring a backup, the iPhone sends again whatever it still has.") {
             SettingsRow(title: "Receive from iPhone", detail: detail) {
                 Toggle("", isOn: Binding(get: { sync.receiving }, set: { on in Task { await sync.setReceiving(on) } }))
                     .labelsHidden().toggleStyle(.switch)
@@ -418,7 +418,7 @@ private struct IPhoneSyncSection: View {
             SettingsRow(title: "Let the iPhone collect (companion mode)",
                         detail: sync.companionMode
                             ? "This Mac no longer talks to the strap: your iPhone connects to it, runs the alarms and controls heart-rate broadcast. Turn off to collect on this Mac again (the strap must be re-paired to it)."
-                            : "Turn on before pairing the strap with your iPhone. It takes over your alarms and the strap's settings; history and scores stay on this Mac.",
+                            : "Turn on before pairing the strap with your iPhone. It takes over your alarms and the strap's settings, and shows the last 10 days with scores of its own. Your full history stays on this Mac.",
                         detailTone: sync.companionMode ? StrandPalette.statusWarningInk : nil) {
                 Toggle("", isOn: Binding(get: { sync.companionMode }, set: { sync.setCompanionMode($0) }))
                     .labelsHidden().toggleStyle(.switch)
@@ -442,6 +442,7 @@ private struct IPhoneSyncSection: View {
         let where_ = addresses.isEmpty ? "this Mac" : addresses.joined(separator: " or ")
         var s = "Your iPhone finds this Mac by itself. If it can't, enter \(where_), port \(port), on the iPhone."
         if let last = sync.lastUpload { s += " Last upload \(last.formatted(date: .omitted, time: .shortened))." }
+        if let newest = sync.newestReading { s += " Newest heart rate \(newest.formatted(date: .abbreviated, time: .shortened))." }
         return s
     }
 

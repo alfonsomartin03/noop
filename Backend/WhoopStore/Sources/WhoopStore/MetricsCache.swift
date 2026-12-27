@@ -206,7 +206,7 @@ extension WhoopStore {
 
 // MARK: - Sleep corrections (user source data)
 
-public struct SleepCorrectionRow: Equatable, Sendable {
+public struct SleepCorrectionRow: Equatable, Codable, Sendable {
     public let id: String
     public let action: String
     public let startTs: Int

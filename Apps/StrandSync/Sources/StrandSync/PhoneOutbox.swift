@@ -7,9 +7,19 @@ public protocol SyncTransport {
     func send(_ envelope: Data) async throws -> Data
     /// The same, reporting how much of the envelope (0…1) has gone out.
     func send(_ envelope: Data, progress: @escaping (Double) -> Void) async throws -> Data
+    /// Whether to ask what the archive holds before sending: once per connection.
+    var wantsInventory: Bool { get }
+    /// It already answered on this connection.
+    var answersInventory: Bool { get }
+    /// What the archive holds from this phone; nil when the Mac can't say. `confirmed` is the digest of what the phone
+    /// believes, so that an archive that agrees needs no list.
+    func inventory(sourceId: String, confirmed: String?) async throws -> ArchiveInventory?
 }
 
 public extension SyncTransport {
+    var wantsInventory: Bool { false }
+    var answersInventory: Bool { false }
+    func inventory(sourceId: String, confirmed: String?) async throws -> ArchiveInventory? { nil }
     func send(_ envelope: Data, progress: @escaping (Double) -> Void) async throws -> Data {
         let reply = try await send(envelope)
         progress(1)
@@ -17,8 +27,8 @@ public extension SyncTransport {
     }
 }
 
-/// Phone side of one sync pass (#77): resend pending batches oldest first, then cut new ones, and keep a batch pending
-/// until a receipt that confirms exactly what was sent is stored. Deleting receipted rows is #81 and is not done here.
+/// Phone side of one sync pass (#77): compare with what the Mac's archive holds, resend pending batches oldest first, then
+/// cut new ones, and keep a batch pending until a receipt that confirms exactly what was sent is stored.
 public struct PhoneOutbox {
     public struct Status: Equatable, Sendable {
         public let pendingBatches: Int
@@ -36,32 +46,70 @@ public struct PhoneOutbox {
         public var stoppedAt: Int64?
         /// Why it stopped, as the Mac or the network put it.
         public var stopReason: String?
+        /// The Mac said what it holds, in this pass or earlier on this connection. False = it is too old to.
+        public var inventoryAnswered = false
+        /// What the comparison changed; nil when none was made in this pass. Also counted in the fields above.
+        public var inventory: InventoryOutcome?
+        /// Unix seconds of the newest heart rate in the Mac's archive; nil when it didn't say in this pass.
+        public var macNewestHR: Int?
     }
 
     let store: WhoopStore
     let deviceId: String
     let maxRowsPerTable: Int
-    /// How long confirmed data stays on the phone before deletion (#81).
-    let deletionGrace: TimeInterval
 
-    public init(store: WhoopStore, deviceId: String = "my-whoop", maxRowsPerTable: Int = 20_000,
-                deletionGrace: TimeInterval = WhoopStore.defaultDeletionGrace) {
+    public init(store: WhoopStore, deviceId: String = "my-whoop", maxRowsPerTable: Int = 20_000) {
         self.store = store; self.deviceId = deviceId; self.maxRowsPerTable = maxRowsPerTable
-        self.deletionGrace = deletionGrace
     }
 
-    /// Deletes the rows of every batch the trusted archive confirmed at least `deletionGrace` ago, one batch per
-    /// transaction, then truncates the WAL. Freed pages are reused by new collection (the file stops growing; it is
-    /// not shrunk, which would need a full VACUUM during collection). Returns rows deleted.
+    /// Deletes confirmed data older than `keepFrom` (`DeviceScoringOutcome.keepFrom`), then truncates the WAL. Freed pages are
+    /// reused by new collection (the file stops growing; it is not shrunk, which would need a full VACUUM during
+    /// collection). Returns rows deleted.
     @discardableResult
-    public func cleanUp(now: Date = Date()) async throws -> Int {
-        var rows = 0
-        for seq in try await store.deletableOutboxBatches(now: now, grace: deletionGrace) {
-            rows += try await store.deleteOutboxBatch(sequence: seq, now: now, grace: deletionGrace) ?? 0
-        }
-        if rows > 0 { try? await store.checkpointWAL() }
-        return rows
+    public func cleanUp(keepFrom: Int, now: Date = Date()) async throws -> Int {
+        try await store.releaseConfirmedRaw(keepFrom: keepFrom, now: now)
     }
+
+    /// Asks the archive what it holds and brings the outbox in line. False when the pass must stop.
+    private func compare(over transport: SyncTransport, now: Date, into result: inout PassResult) async throws -> Bool {
+        let source = try await store.syncSourceId(), stamps = try await store.outboxStamps()
+        let pending = Set(try await store.pendingOutboxBatches().map(\.sequence))
+        let trusted = try await store.currentSyncArchive()
+        let confirmed = trusted.map { t in
+            ArchiveInventory.digest(archiveId: t.archiveId, generation: t.generation, batches: stamps.filter { !pending.contains($0.sequence) })
+        }
+        let answer: ArchiveInventory?
+        do { answer = try await transport.inventory(sourceId: source, confirmed: confirmed) } catch {
+            // "No" is an answer: go on with receipts alone. Anything else means the Mac can't be reached.
+            if case .remote? = error as? ChannelError { return true }
+            var waiting = pending.min()
+            if waiting == nil { waiting = try await store.cutOutboxBatch(deviceId: deviceId, maxRowsPerTable: maxRowsPerTable, now: now)?.sequence }
+            guard let waiting else { throw error }
+            result.stoppedAt = waiting; result.stopReason = ChannelError.describe(error)
+            return false
+        }
+        guard let answer else { return true }
+        result.inventoryAnswered = true
+        result.macNewestHR = answer.newestHR
+        if answer.unchanged == true { result.inventory = InventoryOutcome(); return true }
+        if let t = trusted, t.archiveId == answer.archiveId, answer.generation < t.generation {
+            result.stoppedAt = pending.min(); result.stopReason = Self.staleArchive
+            return false
+        }
+        // Only a receipt for exactly the batch this phone cut counts.
+        let bySequence = Dictionary(stamps.map { ($0.sequence, $0) }, uniquingKeysWith: { a, _ in a })
+        var held: [Int64: String] = [:]
+        for r in answer.receipts where r.sourceId == source && r.archiveId == answer.archiveId && r.generation == answer.generation {
+            guard let s = bySequence[r.sequence], s.batchId == r.batchId, s.digest == r.digest else { continue }
+            held[r.sequence] = String(decoding: try JSONEncoder().encode(r), as: UTF8.self)
+        }
+        let outcome = try await store.reconcileOutbox(archive: SyncArchiveRef(archiveId: answer.archiveId, generation: answer.generation),
+                                                      receipts: held, now: now)
+        result.inventory = outcome
+        result.requeued += outcome.requeued; result.newlyPossiblyLost += outcome.newlyPossiblyLost
+        return true
+    }
+    private static let staleArchive = "the Mac answered from an older copy of its archive"
 
     /// The sealed envelope for a batch, rebuilt from its ranges. The digest is stored on first seal and must match later.
     public func envelope(sequence: Int64) async throws -> SyncEnvelope {
@@ -74,11 +122,14 @@ public struct PhoneOutbox {
         return env
     }
 
-    /// One pass: pending batches first (in order), then new batches until nothing is left or a send fails.
+    /// One pass: compare with the archive (once per connection), pending batches first (in order), then new batches until nothing is left or a send fails.
     /// `progress` gets the share (0…1) of what waited at the start that has gone out; 1 once everything is confirmed.
     public func sync(over transport: SyncTransport, now: Date = Date(),
                      progress: @escaping (Double) -> Void = { _ in }) async throws -> PassResult {
         var result = PassResult()
+        if transport.wantsInventory {
+            guard try await compare(over: transport, now: now, into: &result) else { return result }
+        } else { result.inventoryAnswered = transport.answersInventory }
         let total = Double(max(1, try await store.outboxPending().rows))
         var done = 0.0
         var queue = try await store.pendingOutboxBatches().map(\.sequence)
@@ -108,7 +159,7 @@ public struct PhoneOutbox {
                 archive: SyncArchiveRef(archiveId: receipt.archiveId, generation: receipt.generation), now: now)
             switch outcome {
             case .stale:
-                result.stoppedAt = seq; result.stopReason = "the Mac answered from an older copy of its archive"
+                result.stoppedAt = seq; result.stopReason = Self.staleArchive
                 return result
             case .archiveChanged(let requeued, let lost):
                 result.requeued += requeued; result.newlyPossiblyLost += lost
@@ -116,6 +167,7 @@ public struct PhoneOutbox {
             case .recorded: break
             }
             result.confirmed.append(seq)
+            if let had = result.macNewestHR, let sent = env.batch.streams.hr.map(\.ts).max() { result.macNewestHR = max(had, sent) }
             done += rows
         }
         if result.stoppedAt == nil { progress(1) }

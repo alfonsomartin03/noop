@@ -30,11 +30,21 @@ final class ScoreIndexTests: XCTestCase {
         }
     }
 
-    func testUsualLeavesOutTheDayItself() {
-        let i = ScoreIndex([s("2026-03-01", ["avgHrv": 40]), s("2026-03-02", ["avgHrv": 60]), s("2026-03-03", ["avgHrv": 500])])
-        XCTAssertEqual(i.usual("avgHrv", before: "2026-03-03", calendar: utc), 50)
-        XCTAssertNil(i.usual("avgHrv", before: "2026-03-01", calendar: utc))
-        XCTAssertNil(i.usual("recovery", before: "2026-03-03", calendar: utc))
+    /// The same rule as the Mac's 30-day average: earlier recorded values only, at least 3, at most the last 30.
+    func testUsualLeavesOutTheDayItselfAndNeedsThreeValues() {
+        let i = ScoreIndex([s("2026-02-20", ["avgHrv": 50]), s("2026-03-01", ["avgHrv": 40]), s("2026-03-02", ["avgHrv": 60]),
+                            s("2026-03-03", ["avgHrv": 500])])
+        XCTAssertEqual(i.usual("avgHrv", before: "2026-03-03"), 50)
+        XCTAssertNil(i.usual("avgHrv", before: "2026-03-02"), "two values are not an average yet")
+        XCTAssertNil(i.usual("avgHrv", before: "2026-02-20"))
+        XCTAssertNil(i.usual("recovery", before: "2026-03-03"))
+    }
+
+    func testUsualTakesTheLastThirtyValuesAndSkipsMissingDays() {
+        let all = ScoreHistory.lastDays(80, through: "2026-04-30", calendar: utc)
+        let sums = all.enumerated().map { i, d in s(d, i % 2 == 0 ? ["restingHr": Double(i)] : [:]) }
+        // Before the last day: even positions 78, 76 … 20 are the newest 30 values.
+        XCTAssertEqual(ScoreIndex(sums).usual("restingHr", before: "2026-04-30"), 49)
     }
 
     func testDayLabelsRoundTripAndRejectMalformedDays() {

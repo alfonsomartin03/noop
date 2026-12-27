@@ -46,6 +46,11 @@ public struct DailySummary: Equatable, Codable, Sendable {
         "sleepExertionStrain": "strain (0–21)", "sleepExertionCoverage": "share", "sleepDebtAfterTargetMin": "min",
         "sleepStartTs": "unix s", "sleepEndTs": "unix s", "sleepUtcOffsetMin": "min", "kcal": "kcal", "avgHr": "bpm", "maxHr": "bpm",
         "activeMin": "min", "zone1Min": "min", "zone2Min": "min", "zone3Min": "min", "zone4Min": "min", "zone5Min": "min",
+        // `stepsPartial` = 1: some of the day wasn't recorded, so `steps` is "at least".
+        "steps": "count", "stepsPartial": "flag", "maxHrv": "ms", "minHr": "bpm",
+        // Awake time by the display zones (on the HRmax the day was scored with); `awakeUnrecordedMin` = awake hours without heart rate.
+        "awakeZone0Min": "min", "awakeZone1Min": "min", "awakeZone2Min": "min", "awakeZone3Min": "min",
+        "awakeZone4Min": "min", "awakeZone5Min": "min", "awakeUnrecordedMin": "min",
     ]
 }
 
@@ -84,31 +89,7 @@ extension WhoopStore {
     public func dailySummaries(deviceId: String, since: Int64, limit: Int = 400,
                                now: Date = Date()) async throws -> [DailySummary] {
         try syncWrite { db in
-            var current: [String: (values: [String: Double], coverage: [String: Double], workouts: [WorkoutSummary])] = [:]
-            let cols = Self.summaryColumns.joined(separator: ", ")
-            for row in try Row.fetchAll(db, sql: "SELECT day, \(cols) FROM dailyMetric WHERE deviceId = ?",
-                                        arguments: [deviceId]) {
-                var v: [String: Double] = [:]
-                for c in Self.summaryColumns { if let x: Double = row[c] { v[c] = x } }
-                current[row["day"]] = (v, [:], [])
-            }
-            // Detail values never replace a dailyMetric value; they only add keys.
-            for row in try Row.fetchAll(db, sql: "SELECT day, payloadJSON FROM summaryDetail WHERE deviceId = ?",
-                                        arguments: [deviceId]) {
-                let day: String = row["day"]
-                guard current[day] != nil,
-                      let d = try? JSONDecoder().decode(SummaryDetail.self, from: Data((row["payloadJSON"] as String).utf8))
-                else { continue }
-                current[day]!.values.merge(d.values) { base, _ in base }
-                current[day]!.workouts = d.workouts
-            }
-            for row in try Row.fetchAll(db, sql: """
-                SELECT day, key, coverage FROM metricProvenance WHERE deviceId = ? AND coverage IS NOT NULL
-                """, arguments: [deviceId]) {
-                let day: String = row["day"]
-                guard current[day] != nil else { continue }
-                current[day]!.coverage[row["key"]] = row["coverage"]
-            }
+            let current = try Self.summaryContents(db, deviceId: deviceId)
             var known: [String: String] = [:]
             for row in try Row.fetchAll(db, sql: "SELECT day, digest FROM summaryRevision") { known[row["day"]] = row["digest"] }
             var next = (try Int64.fetchOne(db, sql: "SELECT MAX(revision) FROM summaryRevision") ?? 0) + 1
@@ -142,6 +123,38 @@ extension WhoopStore {
         }
     }
 
+    typealias SummaryContent = (values: [String: Double], coverage: [String: Double], workouts: [WorkoutSummary])
+
+    /// NOOP's rows, detail and coverage per day, as both devices show them. Changes nothing.
+    static func summaryContents(_ db: Database, deviceId: String, fromDay: String = "0000-00-00") throws -> [String: SummaryContent] {
+        var current: [String: SummaryContent] = [:]
+        let cols = Self.summaryColumns.joined(separator: ", ")
+        for row in try Row.fetchAll(db, sql: "SELECT day, \(cols) FROM dailyMetric WHERE deviceId = ? AND day >= ?",
+                                    arguments: [deviceId, fromDay]) {
+            var v: [String: Double] = [:]
+            for c in Self.summaryColumns { if let x: Double = row[c] { v[c] = x } }
+            current[row["day"]] = (v, [:], [])
+        }
+        // Detail values never replace a dailyMetric value; they only add keys.
+        for row in try Row.fetchAll(db, sql: "SELECT day, payloadJSON FROM summaryDetail WHERE deviceId = ? AND day >= ?",
+                                    arguments: [deviceId, fromDay]) {
+            let day: String = row["day"]
+            guard current[day] != nil,
+                  let d = try? JSONDecoder().decode(SummaryDetail.self, from: Data((row["payloadJSON"] as String).utf8))
+            else { continue }
+            current[day]!.values.merge(d.values) { base, _ in base }
+            current[day]!.workouts = d.workouts
+        }
+        for row in try Row.fetchAll(db, sql: """
+            SELECT day, key, coverage FROM metricProvenance WHERE deviceId = ? AND day >= ? AND coverage IS NOT NULL
+            """, arguments: [deviceId, fromDay]) {
+            let day: String = row["day"]
+            guard current[day] != nil else { continue }
+            current[day]!.coverage[row["key"]] = row["coverage"]
+        }
+        return current
+    }
+
     static func digest(_ c: (values: [String: Double], coverage: [String: Double], workouts: [WorkoutSummary])) -> String {
         struct Content: Encodable { let v: [String: Double]; let c: [String: Double]; let w: [WorkoutSummary] }
         let e = JSONEncoder(); e.outputFormatting = [.sortedKeys]
@@ -152,14 +165,15 @@ extension WhoopStore {
     /// Mac side: stores the detail for a day (replacing any earlier one). The day's summary gets a new revision on the
     /// next `dailySummaries` call only if the content actually changed.
     public func setSummaryDetail(deviceId: String, day: String, detail: SummaryDetail) async throws {
+        try syncWrite { db in try Self.writeDetail(db, deviceId: deviceId, day: day, detail) }
+    }
+
+    static func writeDetail(_ db: Database, deviceId: String, day: String, _ detail: SummaryDetail) throws {
         let e = JSONEncoder(); e.outputFormatting = [.sortedKeys]
-        let json = String(decoding: try e.encode(detail), as: UTF8.self)
-        try syncWrite { db in
-            try db.execute(sql: """
-                INSERT INTO summaryDetail (deviceId, day, payloadJSON) VALUES (?, ?, ?)
-                ON CONFLICT(deviceId, day) DO UPDATE SET payloadJSON = excluded.payloadJSON
-                """, arguments: [deviceId, day, json])
-        }
+        try db.execute(sql: """
+            INSERT INTO summaryDetail (deviceId, day, payloadJSON) VALUES (?, ?, ?)
+            ON CONFLICT(deviceId, day) DO UPDATE SET payloadJSON = excluded.payloadJSON
+            """, arguments: [deviceId, day, String(decoding: try e.encode(detail), as: UTF8.self)])
     }
 
     /// Refresh only the sleep-need fields of existing detail rows. Earlier corrections can affect
@@ -167,25 +181,26 @@ extension WhoopStore {
     /// detects these updates and sends new revisions to phones that already cached those days.
     public func refreshSleepNeedDetails(deviceId: String, byDay: [String: [String: Double]]) async throws {
         try syncWrite { db in
-            let encoder = JSONEncoder()
-            let decoder = JSONDecoder()
-            let keys = DailySummary.sleepNeedDetailKeys
-            let rows = try Row.fetchAll(db, sql: "SELECT day, payloadJSON FROM summaryDetail WHERE deviceId = ?",
-                                        arguments: [deviceId])
-            for row in rows {
-                let day: String = row["day"]
-                let json: String = row["payloadJSON"]
-                guard let detail = try? decoder.decode(SummaryDetail.self, from: Data(json.utf8)) else { continue }
-                let new = byDay[day, default: [:]].filter { keys.contains($0.key) && $0.value.isFinite }
-                let old = detail.values.filter { keys.contains($0.key) }
-                guard old != new else { continue }
-                let remaining = detail.values.filter { !keys.contains($0.key) }
-                let updated = SummaryDetail(values: remaining.merging(new) { lhs, _ in lhs }, workouts: detail.workouts)
-                let encoded = String(decoding: try encoder.encode(updated), as: UTF8.self)
-                try db.execute(sql: "UPDATE summaryDetail SET payloadJSON = ? WHERE deviceId = ? AND day = ?",
-                               arguments: [encoded, deviceId, day])
+            for day in try String.fetchAll(db, sql: "SELECT day FROM summaryDetail WHERE deviceId = ?", arguments: [deviceId]) {
+                try Self.refreshSleepNeed(db, deviceId: deviceId, day: day, values: byDay[day, default: [:]])
             }
         }
+    }
+
+    /// Replaces the sleep-need fields of one stored detail; nothing happens without a detail or a change.
+    static func refreshSleepNeed(_ db: Database, deviceId: String, day: String, values: [String: Double]) throws {
+        let keys = DailySummary.sleepNeedDetailKeys
+        guard let detail = try Self.detail(db, deviceId: deviceId, day: day) else { return }
+        let new = values.filter { keys.contains($0.key) && $0.value.isFinite }
+        guard detail.values.filter({ keys.contains($0.key) }) != new else { return }
+        let remaining = detail.values.filter { !keys.contains($0.key) }
+        try writeDetail(db, deviceId: deviceId, day: day,
+                        SummaryDetail(values: remaining.merging(new) { lhs, _ in lhs }, workouts: detail.workouts))
+    }
+
+    static func detail(_ db: Database, deviceId: String, day: String) throws -> SummaryDetail? {
+        try String.fetchOne(db, sql: "SELECT payloadJSON FROM summaryDetail WHERE deviceId = ? AND day = ?", arguments: [deviceId, day])
+            .flatMap { try? JSONDecoder().decode(SummaryDetail.self, from: Data($0.utf8)) }
     }
 
     /// Days that have a NOOP daily row but no detail yet (Mac backfill).

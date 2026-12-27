@@ -1,3 +1,4 @@
+import StrandAnalytics
 import StrandDesign
 import StrandSync
 import SwiftUI
@@ -18,9 +19,9 @@ struct PhoneBackdrop: View {
 extension View {
     /// The phone's card. The shadow belongs to the plain shape behind the content, so text and rings are not redrawn
     /// off screen for it while scrolling.
-    func phoneCard(padding: CGFloat = 16) -> some View {
+    func phoneCard(padding: CGFloat = 16, fills: Bool = false) -> some View {
         self.padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: fills ? .infinity : nil, alignment: .topLeading)
             .background {
                 RoundedRectangle(cornerRadius: 22, style: .continuous).fill(StrandPalette.surfaceRaised)
                     .shadow(color: StrandPalette.shadow.opacity(0.5), radius: 8, y: 3)
@@ -134,31 +135,41 @@ struct PhoneHero: View {
     }
 }
 
-/// A number worth a glance: label, value, and what it is compared with.
+/// A number worth a glance: label, value, what it is compared with, and a small trend (the Mac's detail tile).
 struct PhoneTile: View {
     let label: String
     let value: String?
     var unit: String?
     var note: String?
-    var noteSymbol: String?
     var noteTint: Color = StrandPalette.textSecondary
+    /// Second line under the note: the Health Monitor's verdict or range.
+    var details: [String] = []
+    var tint: Color?
+    var spark: [Double] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.footnote).foregroundStyle(StrandPalette.textSecondary).lineLimit(1).minimumScaleFactor(0.8)
+            HStack(alignment: .top, spacing: 6) {
+                Text(label).font(.footnote.weight(.semibold)).foregroundStyle(StrandPalette.textSecondary)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if let tint { Circle().fill(tint).frame(width: 8, height: 8).padding(.top, 4) }
+            }
             HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value ?? "—").font(.system(.title2, design: .rounded).bold().monospacedDigit())
+                Text(value ?? "—").font(.title2.bold().monospacedDigit())
                     .foregroundStyle(value == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
                 if let unit, value != nil { Text(unit).font(.footnote).foregroundStyle(StrandPalette.textSecondary) }
             }
             .lineLimit(1).minimumScaleFactor(0.7)
-            HStack(spacing: 3) {
-                if let noteSymbol { Image(systemName: noteSymbol).font(.caption2.bold()) }
-                Text(note ?? " ").font(.caption)
+            if let note { Text(note).font(.caption).foregroundStyle(noteTint).fixedSize(horizontal: false, vertical: true) }
+            ForEach(details, id: \.self) {
+                Text($0).font(.caption).foregroundStyle(StrandPalette.textTertiary).fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(noteTint).lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            if spark.count > 1, let tint { WidgetSpark(spark, tint: tint).frame(height: 24).accessibilityHidden(true) }
         }
-        .phoneCard(padding: 14)
+        .phoneCard(padding: 14, fills: true)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }
@@ -168,68 +179,56 @@ extension DynamicTypeSize {
     var phoneStacks: Bool { self >= .xxxLarge }
 }
 
-/// Two tiles per row, or one at very large text sizes.
+/// Two tiles per row, or one at very large text sizes. Tiles of a row share the taller one's height.
 struct PhoneTiles<Content: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @ViewBuilder let content: () -> Content
-    var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.phoneStacks ? 1 : 2), spacing: 12, content: content)
-    }
+    var body: some View { PhoneTileLayout(columns: typeSize.phoneStacks ? 1 : 2, spacing: 12) { content() } }
 }
 
-/// A nightly vital against the 30 days before it. An arrow is colored only where up or down is known to be better.
-struct PhoneVitalTile: View {
-    enum Vital { case hrv, restingHr, respiration, oxygen }
-    let vital: Vital
-    let day: DailySummary
-    let index: ScoreIndex
+private struct PhoneTileLayout: Layout {
+    let columns: Int
+    let spacing: CGFloat
 
-    private var spec: (label: String, key: String, unit: String, digits: Int, higherIsBetter: Bool?) {
-        switch vital {
-        case .hrv: return ("Heart rate variability", "avgHrv", "ms", 0, true)
-        case .restingHr: return ("Resting heart rate", "restingHr", "bpm", 0, false)
-        case .respiration: return ("Breathing rate", "respRateBpm", "/min", 1, nil)
-        case .oxygen: return ("Blood oxygen", "spo2Pct", "%", 1, nil)
+    private func rows(_ width: CGFloat, _ s: Subviews) -> (cell: CGFloat, heights: [CGFloat]) {
+        let cell = (width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
+        return (cell, stride(from: 0, to: s.count, by: columns).map { i in
+            s[i..<min(i + columns, s.count)].map { $0.sizeThatFits(.init(width: cell, height: nil)).height }.max() ?? 0
+        })
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let w = proposal.width ?? 360, r = rows(w, subviews)
+        return CGSize(width: w, height: r.heights.reduce(0, +) + spacing * CGFloat(max(0, r.heights.count - 1)))
+    }
+
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let r = rows(b.width, subviews)
+        var y = b.minY
+        for (row, h) in r.heights.enumerated() {
+            for i in row * columns..<min((row + 1) * columns, subviews.count) {
+                subviews[i].place(at: CGPoint(x: b.minX + CGFloat(i % columns) * (r.cell + spacing), y: y), proposal: .init(width: r.cell, height: h))
+            }
+            y += h + spacing
         }
     }
-
-    var body: some View {
-        let s = spec
-        let text = { (v: Double) in String(format: "%.\(s.digits)f", v) }
-        let now = day.values[s.key], usual = index.usual(s.key, before: day.day)
-        let diff = now.flatMap { n in usual.map { n - $0 } } ?? 0
-        // Compare what is shown: two values that read the same get no arrow.
-        let moved = now != nil && usual != nil && now.map(text) != usual.map(text)
-        let good = moved ? s.higherIsBetter.map { $0 == (diff > 0) } : nil
-        PhoneTile(label: s.label, value: now.map(text), unit: s.unit,
-                  note: usual.map { "usual \(text($0))" } ?? (now == nil ? nil : "no average yet"),
-                  noteSymbol: moved ? (diff > 0 ? "arrow.up" : "arrow.down") : nil,
-                  noteTint: good.map { $0 ? StrandPalette.statusPositiveInk : StrandPalette.statusWarningInk } ?? StrandPalette.textSecondary)
-    }
 }
 
-struct PhoneSkinTempTile: View {
-    let day: DailySummary
+/// A label and value pill under a card's headline, as on the Mac's Today cards.
+struct PhoneChip: View {
+    let label: String, value: String?, tint: Color
     var body: some View {
-        PhoneTile(label: "Skin temperature", value: day.values["skinTempDevC"].map { String(format: "%+.1f", $0) }, unit: "°C",
-                  note: "vs your baseline")
-    }
-}
-
-/// The less-used numbers, one tap away so the page stays short.
-struct PhoneMore<Content: View>: View {
-    var title = "More details"
-    @ViewBuilder let content: () -> Content
-    @State private var open = false
-
-    var body: some View {
-        DisclosureGroup(isExpanded: $open) {
-            VStack(spacing: 0) { content() }.padding(.top, 6)
-        } label: {
-            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(StrandPalette.textPrimary)
+        HStack(spacing: 8) {
+            Circle().fill(tint).frame(width: 8, height: 8)
+            Text(label).font(.footnote.weight(.semibold)).foregroundStyle(StrandPalette.textSecondary)
+            Spacer(minLength: 4)
+            Text(value ?? "—").font(.subheadline.bold().monospacedDigit())
+                .foregroundStyle(value == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
         }
-        .tint(StrandPalette.textSecondary)
-        .phoneCard()
+        .lineLimit(1).minimumScaleFactor(0.75)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(StrandPalette.surfaceInset, in: Capsule())
+        .accessibilityElement(children: .combine)
     }
 }
 

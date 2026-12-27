@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import StrandAnalytics
 import WhoopStore
 
 /// "Send me the daily summaries that changed after revision `since`", with the archive the phone's cache came from.
@@ -51,6 +52,8 @@ public final class MacSyncEndpoint {
     public var onZones: (([ZoneSighting], Data) -> Void)?
     /// Takes the phone's alarms and answers with the Mac's side. Throws when they couldn't be saved.
     public var onAlarms: ((AlarmShare) async throws -> AlarmShareReply)?
+    /// Takes the phone's profile (keeping it when it is newer) and answers with this Mac's, as it is then.
+    public var onProfile: ((ScoringProfile) async throws -> ScoringProfile)?
     /// This Mac's `.local` name, sent with the scores so the phone still finds it at a new address.
     public var hostName: (() -> String?)?
     /// This Mac's current addresses, sent with its name.
@@ -79,6 +82,8 @@ public final class MacSyncEndpoint {
     public var sessionCount: Int { lock.lock(); defer { lock.unlock() }; return sessions }
 
     public static let pageSize = 400
+    /// What a Mac answers, before closing, to a message it doesn't expect. Phones look for this text.
+    static let unknownMessage = "unexpected message"
     /// How long a connection may take to finish its handshake (tests shorten it).
     var handshakeTimeout: TimeInterval = 15
 
@@ -158,8 +163,27 @@ public final class MacSyncEndpoint {
                 } catch {
                     try? await session.send(.error, Data("alarms unavailable: \(ChannelError.describe(error))".utf8))
                 }
+            case .scoring:
+                do {
+                    guard let onProfile else { throw ChannelError.remote("not available") }
+                    let req = try JSONDecoder().decode(ScoringHandoffRequest.self, from: body)
+                    let reply = try await ScoringHandoff.reply(to: req, store: ingestor.store, profile: try await onProfile(req.profile),
+                                                               now: Int(Date().timeIntervalSince1970))
+                    try await session.send(.scoring, try JSONEncoder().encode(reply))
+                } catch {
+                    try? await session.send(.error, Data("scoring exchange unavailable: \(ChannelError.describe(error))".utf8))
+                }
+            case .inventory:
+                do {
+                    let req = try JSONDecoder().decode(InventoryRequest.self, from: body)
+                    let strap = summaryDeviceId.hasSuffix("-noop") ? String(summaryDeviceId.dropLast(5)) : summaryDeviceId
+                    let answer = try await ArchiveInventory.make(store: ingestor.store, request: req, strap: strap)
+                    try await session.send(.inventory, try JSONEncoder().encode(answer))
+                } catch {
+                    try? await session.send(.error, Data("inventory unavailable: \(error)".utf8))
+                }
             default:
-                try? await session.send(.error, Data("unexpected message".utf8)); return
+                try? await session.send(.error, Data(Self.unknownMessage.utf8)); return
             }
         }
     }
@@ -210,9 +234,13 @@ public final class PhoneSyncClient: SyncTransport {
     public var log: SyncLog?
     private let lock = NSLock()
     private var _session: SecureSession?, cancelled = false
+    /// This Mac closes the session on messages newer than itself. Kept for this client's life.
+    private var macTooOld = false
+    /// The Mac on this connection has said what it holds.
+    private var inventoried = false
     private var session: SecureSession? {
         get { lock.lock(); defer { lock.unlock() }; return _session }
-        set { lock.lock(); _session = newValue; lock.unlock() }
+        set { lock.lock(); _session = newValue; inventoried = false; lock.unlock() }
     }
     private var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
 
@@ -300,6 +328,31 @@ public final class PhoneSyncClient: SyncTransport {
         let data = try await request(.alarms, try JSONEncoder().encode(share))
         return try JSONDecoder().decode(AlarmShareReply.self, from: data)
     }
+
+    /// True once per connection, unless the Mac turned out to be too old for the question.
+    public var wantsInventory: Bool { lock.lock(); defer { lock.unlock() }; return !macTooOld && !inventoried }
+    public var answersInventory: Bool { lock.lock(); defer { lock.unlock() }; return inventoried }
+    func noteInventoried() { lock.lock(); inventoried = true; lock.unlock() }
+
+    /// A request an older Mac doesn't know; nil when this Mac is one. It shows by the session closing, which a lost
+    /// connection does too, so only a second close right after connecting counts. Failing to connect throws.
+    func requestNewer(_ type: RecordType, _ body: Data) async throws -> Data? {
+        if isTooOld { return nil }
+        for fresh in [false, true] {
+            if fresh { disconnect() }
+            _ = try await currentSession()
+            do { return try await attempt(type, body, nil, nil) } catch {
+                if error as? ChannelError == .remote(MacSyncEndpoint.unknownMessage) { break }
+                guard !isCancelled, Self.isLostConnection(error) else { throw error }
+            }
+        }
+        disconnect()   // the Mac closed it: the next request starts on a new one
+        noteTooOld()
+        log?.add("this Mac's NOOP is older: it can't say what it holds or share scoring inputs")
+        return nil
+    }
+    private func noteTooOld() { lock.lock(); macTooOld = true; lock.unlock() }
+    private var isTooOld: Bool { lock.lock(); defer { lock.unlock() }; return macTooOld }
 
     /// Every request can be repeated safely (the Mac recognizes a batch it has), so when a session that worked before turns
     /// out to be dead (Wi-Fi changed, a device slept), it goes out once more over a new one.

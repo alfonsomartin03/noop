@@ -15,6 +15,8 @@ final class MacSyncService: ObservableObject {
     @Published private(set) var port: UInt16?
     @Published private(set) var phones: [TrustedPeer] = []
     @Published private(set) var lastUpload: Date?
+    /// The newest heart rate this Mac holds.
+    @Published private(set) var newestReading: Date?
     /// Set while a phone is pairing: the code to compare with the phone's screen.
     @Published var pairingCode: String?
     @Published private(set) var pairingOpenUntil: Date?
@@ -24,6 +26,8 @@ final class MacSyncService: ObservableObject {
     var applyCompanionMode: ((Bool) -> Void)?
     /// Set by AppModel: shows the iPhone's alarms here and answers with this Mac's.
     var takeAlarms: ((AlarmShare) -> AlarmShareReply)?
+    /// Set by AppModel: adopts the iPhone's profile when it is newer and answers with this Mac's.
+    var takeProfile: ((ScoringProfile) -> ScoringProfile?)?
     /// Set by AppModel: the iPhone's alarm history was saved.
     var onAlarmHistory: (() -> Void)?
     /// Set by AppModel: called when a phone is paired (to build the detail it will ask for).
@@ -102,7 +106,12 @@ final class MacSyncService: ObservableObject {
             ep.hostName = Self.localHostName
             ep.addresses = { Self.localAddresses().filter(MacHosts.isPrivateIPv4) }
             ep.onUpload = { [weak self] _ in
-                Task { @MainActor in self?.lastUpload = Date(); self?.onDataReceived() }
+                Task { @MainActor in self?.lastUpload = Date(); self?.onDataReceived(); await self?.readNewest(store) }
+            }
+            await readNewest(store)
+            ep.onProfile = { [weak self] theirs in
+                guard let mine = await self?.takeProfile?(theirs) else { throw ChannelError.closed }
+                return mine
             }
             // The iPhone travels with the wearer: its zone changes date their days even when this Mac stays home.
             // `ZoneTimeline` announces a change, and AppModel re-scores. Fixture launches must not touch the real log.
@@ -161,6 +170,10 @@ final class MacSyncService: ObservableObject {
             status = "Could not start: \(error.localizedDescription)"
             startAgain(after: 30)
         }
+    }
+
+    private func readNewest(_ store: WhoopStore) async {
+        if let ts = try? await store.latestHRSampleTs(deviceId: "my-whoop") { newestReading = Date(timeIntervalSince1970: TimeInterval(ts)) }
     }
 
     private func startAgain(after seconds: Double) {
