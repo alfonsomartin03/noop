@@ -201,8 +201,9 @@ final class ScoringHandoffTests: XCTestCase {
     }
 
     private func exchange(_ c: PhoneSyncClient, _ p: ScoringProfile = ScoringProfile(), open: Set<String> = []) async throws -> (reply: ScoringHandoffReply, written: [String]) {
-        let reply = try await c.exchangeScoring(try await ScoringHandoff.request(store: phone, profile: p))
-        return (reply, try await ScoringHandoff.install(reply, into: phone, openDays: open))
+        let request = try await ScoringHandoff.request(store: phone, profile: p)
+        let reply = try await c.exchangeScoring(request)
+        return (reply, try await ScoringHandoff.install(reply, to: request, into: phone, openDays: open))
     }
 
     func testTheNewerProfileWinsBothWays() async throws {
@@ -285,13 +286,132 @@ final class ScoringHandoffTests: XCTestCase {
         let known = try await phone.workouts(deviceId: "my-whoop", from: 0, to: Int.max, limit: 10)
         XCTAssertEqual(known.map(\.startTs), [t, t + 7200])
         // Undone on the Mac: undone here.
-        try await mac.deleteSleepCorrection(id: "a"); try await mac.clearWorkoutLabel(workoutStartTs: t)
+        try await mac.deleteSleepCorrection(id: "a"); try await mac.editWorkoutLabel { WorkoutLabels.edit(nil, from: t, to: t + 1800, in: $0) }
         try await mac.replaceImportedWorkouts([], deviceId: "my-whoop", from: 0, to: Int.max)
         _ = try await exchange(c)
         let left = try await phone.workouts(deviceId: "my-whoop", from: 0, to: Int.max, limit: 10)
         XCTAssertEqual(left.map(\.startTs), [t + 7200], "a deleted import goes here too")
         fixes = try await phone.sleepCorrections(from: 0, to: Int.max); labels = try await phone.workoutLabels()
-        XCTAssertEqual(fixes, []); XCTAssertEqual(labels, [])
+        XCTAssertEqual(fixes, []); XCTAssertEqual(labels.map(WorkoutLabels.isRemoval), [true])
+        XCTAssertEqual(name(labels, t), "Unknown")
+    }
+
+    // MARK: workout labels, edited on both devices
+
+    private func edit(_ type: ActivityType?, _ start: Int, _ length: Int = 1800, on store: WhoopStore, at time: Int) async throws {
+        try await store.editWorkoutLabel { WorkoutLabels.edit(type, from: start, to: start + length, in: $0, now: time) }
+    }
+    /// What a detected workout is called.
+    private func name(_ labels: [WorkoutLabelRow], _ start: Int, _ length: Int = 1800, imported: String? = nil) -> String {
+        WorkoutLabels.resolve(WorkoutRow(startTs: start, endTs: start + length, sport: imported ?? "", source: imported == nil ? "noop" : "whoop",
+                                         durationS: nil, energyKcal: nil, avgHr: nil, maxHr: nil, strain: nil, distanceM: nil,
+                                         zonesJSON: nil, notes: nil), labels: labels).name
+    }
+    private func labelClient() -> (client: PhoneSyncClient, changes: () -> Int) {
+        let ep = endpoint(); var n = 0
+        ep.onProfile = { _ in ScoringProfile() }; ep.onLabels = { n += 1 }
+        return (client(ep), { n })
+    }
+
+    func testAPhoneLabelReachesTheMacAndTheNewestEditWins() async throws {
+        let (c, changes) = labelClient(), t = now - 86_400
+        try await edit(.running, t, on: phone, at: 100)
+        let first = try await exchange(c)
+        XCTAssertEqual(first.reply.labelsMerged, true); XCTAssertEqual(changes(), 1, "the Mac's screens reload")
+        var there = try await mac.workoutLabels(), here = try await phone.workoutLabels()
+        XCTAssertEqual(name(there, t), "Running"); XCTAssertEqual(here, there)
+        _ = try await exchange(c)
+        XCTAssertEqual(changes(), 1, "nothing new")
+
+        try await edit(.cycling, t, on: phone, at: 200); try await edit(.rowing, t, on: mac, at: 300)
+        _ = try await exchange(c)
+        there = try await mac.workoutLabels(); here = try await phone.workoutLabels()
+        XCTAssertEqual(name(here, t), "Rowing"); XCTAssertEqual(here, there); XCTAssertEqual(changes(), 1)
+
+        try await edit(.yoga, t, on: mac, at: 400); try await edit(.boxing, t, on: phone, at: 500)
+        _ = try await exchange(c)
+        there = try await mac.workoutLabels(); here = try await phone.workoutLabels()
+        XCTAssertEqual(name(there, t), "Boxing"); XCTAssertEqual(here, there); XCTAssertEqual(changes(), 2)
+        // This clock runs behind the one that set the label: the edit still counts as later.
+        try await edit(.golf, t, on: phone, at: 50)
+        _ = try await exchange(c)
+        there = try await mac.workoutLabels()
+        XCTAssertEqual(name(there, t), "Golf")
+    }
+
+    func testAClearedLabelDoesNotComeBack() async throws {
+        let (c, _) = labelClient(), t = now - 86_400
+        for (clearing, choice) in [(phone!, ActivityType?.some(.unknown)), (mac!, nil)] {
+            try await edit(.running, t, on: phone, at: 100)
+            _ = try await exchange(c)
+            try await edit(choice, t, on: clearing, at: 200)
+            for _ in 0..<2 {
+                _ = try await exchange(c)
+                for store in [mac!, phone!] {
+                    let labels = try await store.workoutLabels()
+                    XCTAssertEqual(name(labels, t), "Unknown")
+                    XCTAssertEqual(name(labels, t, imported: "Ride"), choice == nil ? "Ride" : "Unknown", "removed: the import's own name again")
+                }
+            }
+        }
+    }
+
+    /// The two devices drew the same workout's edges a little differently, so its label has two keys.
+    func testMovedEdgesAreStillTheSameWorkout() async throws {
+        let (c, _) = labelClient(), t = now - 86_400
+        try await edit(.running, t, on: phone, at: 200); try await edit(.cycling, t + 90, 1700, on: mac, at: 100)
+        try await edit(.golf, t + 7200, on: mac, at: 50)
+        _ = try await exchange(c)
+        var there = try await mac.workoutLabels(), here = try await phone.workoutLabels()
+        XCTAssertEqual(here, there); XCTAssertEqual(here.map(\.activity), ["running", "golf"])
+        XCTAssertEqual(name(there, t + 90, 1700), "Running")
+        // Each device edits the workout as it sees it; the label keeps its key.
+        try await edit(nil, t + 90, 1700, on: mac, at: 300)
+        _ = try await exchange(c)
+        there = try await mac.workoutLabels(); here = try await phone.workoutLabels()
+        XCTAssertEqual(here, there); XCTAssertEqual(here.map(\.workoutStartTs), [t, t + 7200]); XCTAssertEqual(name(here, t), "Unknown")
+    }
+
+    func testAnEditDuringTheExchangeStays() async throws {
+        let (c, _) = labelClient(), t = now - 86_400, old = now - 60 * 86_400
+        try await edit(.running, t, on: phone, at: 100); try await edit(.running, old, on: phone, at: 100)
+        let request = try await ScoringHandoff.request(store: phone, profile: ScoringProfile())
+        let reply = try await c.exchangeScoring(request)
+        try await edit(.cycling, t, on: phone, at: 101); try await edit(.cycling, old, on: phone, at: 101)
+        _ = try await ScoringHandoff.install(reply, to: request, into: phone, openDays: [])
+        var here = try await phone.workoutLabels()
+        XCTAssertEqual(here.map(\.activity), ["cycling", "cycling"])
+        _ = try await exchange(c)
+        let there = try await mac.workoutLabels()
+        XCTAssertEqual(there.map(\.activity), ["cycling", "cycling"])
+        // Too old for a day this phone shows, and safe on the Mac.
+        here = try await phone.workoutLabels()
+        XCTAssertEqual(here.map(\.workoutStartTs), [t])
+    }
+
+    func testLabelsWithAnOlderAppOnEitherSide() async throws {
+        let t = now - 86_400
+        func without(_ keys: [String], _ data: Data) throws -> Data {
+            var o = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            for k in keys { XCTAssertNotNil(o.removeValue(forKey: k), k) }
+            return try JSONSerialization.data(withJSONObject: o)
+        }
+        try await edit(.running, t, on: phone, at: 100); try await edit(.golf, t + 7200, on: mac, at: 100)
+        try await edit(.golf, t + 14_400, on: mac, at: 100); try await edit(nil, t + 14_400, on: mac, at: 200)
+        let request = try JSONEncoder().encode(try await ScoringHandoff.request(store: phone, profile: ScoringProfile()))
+
+        // An older phone: it takes the Mac's list as complete, so it gets no removal rows, and it changes nothing there.
+        let old = try JSONDecoder().decode(ScoringHandoffRequest.self, from: without(["labels"], request))
+        let answer = try await ScoringHandoff.reply(to: old, store: mac, profile: ScoringProfile(), now: now) { XCTFail("no labels came") }
+        XCTAssertEqual(answer.labels.map(\.workoutStartTs), [t + 7200]); XCTAssertNil(answer.labelsMerged)
+        let there = try await mac.workoutLabels()
+        XCTAssertEqual(there.count, 2)
+
+        // An older Mac never saw the phone's label; its answer must not remove it.
+        let reply = try JSONDecoder().decode(ScoringHandoffReply.self, from: try JSONEncoder().encode(answer))
+        _ = try await ScoringHandoff.install(reply, to: try JSONDecoder().decode(ScoringHandoffRequest.self, from: request), into: phone, openDays: [])
+        let here = try await phone.workoutLabels()
+        XCTAssertEqual(here.map(\.activity), ["running", "golf"])
     }
 
     func testAMacThatCannotShareInputsKeepsTheConnection() async throws {

@@ -232,7 +232,7 @@ public enum DeviceScoring {
         func need(_ day: String) -> [String: Double] { sleepNeedValues(day: day, nights: nights, age: age, exertion: exertion) }
 
         let dailies = try await store.dailyMetrics(deviceId: computedId, from: "0000-00-00", to: AnalyticsEngine.dayString(now))
-        let workouts = try await workoutRows(store: store, rawId: rawId, from: lo, to: hi)
+        let workouts = WorkoutLabels.applying(try await store.workoutLabels(), to: try await workoutRows(store: store, rawId: rawId, from: lo, to: hi))
         let dayLoads = Dictionary(loadRows.compactMap(DayLoadRecord.init(row:)).map { ($0.day, $0) }, uniquingKeysWith: { a, _ in a })
         let inputs = DayHeartStats.Inputs(profile)
 
@@ -351,11 +351,30 @@ public enum DeviceScoring {
         return StepCounterSample.window(rows, from: r.from, to: r.to, until: (frontier > 0 ? frontier : rows.map(\.ts).max()!) + 1, known: known)
     }
 
-    /// Workouts starting in [from, to) as screens show them: imported ones, detections no import covers, labels applied.
+    /// Workouts starting in [from, to): imported ones and detections no import covers, without labels.
     private static func workoutRows(store: WhoopStore, rawId: String, from: Int, to: Int) async throws -> [WorkoutRow] {
         var rows = try await store.workouts(deviceId: rawId, from: from - 86_400, to: to, limit: 5000)
         let detected = try await store.workouts(deviceId: rawId + "-noop", from: from - 86_400, to: to, limit: 5000)
         rows += WorkoutReconciliation.reconcile(detected.filter { w in !rows.contains { w.startTs < $0.endTs && $0.startTs < w.endTs } })
-        return WorkoutLabels.applying(try await store.workoutLabels(), to: rows)
+        return rows
+    }
+
+    /// `days` with every workout named by the labels stored now. The names saved with a day are from when its details were
+    /// built, and a settled day's are never built again on the phone.
+    public static func labelled(_ days: [PhoneDay], store: WhoopStore, rawId: String) async throws -> [PhoneDay] {
+        let starts = days.flatMap { $0.summary.workouts ?? [] }.map(\.startTs)
+        guard let first = starts.min(), let last = starts.max() else { return days }
+        let labels = try await store.workoutLabels()
+        let rows = Dictionary(try await workoutRows(store: store, rawId: rawId, from: first, to: last + 1).map { ($0.startTs, $0) },
+                              uniquingKeysWith: { a, _ in a })
+        return days.map { day in
+            day.namingWorkouts { w in
+                // Without its row (only the Mac's summary is here), the name it came with stands in for the import's.
+                let row = rows[w.startTs] ?? WorkoutRow(startTs: w.startTs, endTs: w.endTs, sport: w.sport, source: "summary", durationS: nil,
+                                                        energyKcal: nil, avgHr: nil, maxHr: nil, strain: nil, distanceM: nil,
+                                                        zonesJSON: nil, notes: nil)
+                return WorkoutLabels.resolve(row, labels: labels).name
+            }
+        }
     }
 }

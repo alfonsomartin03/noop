@@ -133,7 +133,7 @@ struct WorkoutDetailView: View {
     private var activityMenu: some View {
         Menu {
             ForEach(ActivityType.allCases, id: \.self) { type in
-                Button(type.displayName) { pick(type) }
+                Button { pick(type) } label: { Label(type.displayName, systemImage: type.symbol) }
             }
             if label?.stored != nil {
                 Divider()
@@ -170,9 +170,8 @@ struct WorkoutDetailView: View {
     }
 
     private func pick(_ type: ActivityType?) {
-        guard let current = label else { return }
         Task {
-            await repo.setActivity(type, for: workout, current: current)
+            await repo.setActivity(type, for: workout)
             label = await repo.activityLabel(workout)
         }
     }

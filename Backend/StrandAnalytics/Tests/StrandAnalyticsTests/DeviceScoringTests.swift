@@ -141,6 +141,19 @@ final class DeviceScoringTests: XCTestCase {
         XCTAssertEqual(labelled.recomputed, [])
         let sport = try await full(phone, kept)[1].detail?.workouts.first?.sport
         XCTAssertEqual(sport, "Cycling")
+
+        // Read for the screens, a day shows the label stored now, with no run in between: all a settled day ever gets.
+        func shown() async throws -> String? {
+            let days = try await phone.phoneDays(deviceId: computed, fromDay: kept[1], openDays: [])
+            return try await DeviceScoring.labelled(days, store: phone, rawId: raw).first?.summary.workouts?.first?.sport
+        }
+        for (pick, name) in [(ActivityType?.some(.rowing), "Rowing"), (.some(.unknown), "Unknown"), (nil, "Unknown")] {
+            try await phone.editWorkoutLabel { WorkoutLabels.edit(pick, from: w.startTs, to: w.endTs, in: $0) }
+            let now = try await shown()
+            XCTAssertEqual(now, name)
+        }
+        let saved = try await full(phone, kept)[1].detail?.workouts.first?.sport
+        XCTAssertEqual(saved, "Cycling")
     }
 
     /// Everything but the oldest batches confirmed by the Mac and released; then every reason to rescore at once.

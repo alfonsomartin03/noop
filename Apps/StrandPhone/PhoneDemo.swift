@@ -62,7 +62,7 @@ enum PhoneDemo {
             "zone4Min": exercised ? 14 : 0, "zone5Min": 0, "awakeZone0Min": 700, "awakeZone1Min": 80, "awakeZone2Min": 16, "awakeZone3Min": 21,
             "awakeZone4Min": exercised ? 14 : 0, "awakeZone5Min": 0, "awakeUnrecordedMin": 50, "steps": 8123 + Double(i * 37), "stepsPartial": today ? 1 : 0,
         ]) { $1 }
-        let ws = exercised ? [WorkoutSummary(sport: "Running", startTs: workout, durationMin: Double(length), strain: 11.8, avgHr: 142, maxHr: 158, kcal: 480)] : []
+        let ws = exercised ? [WorkoutSummary(sport: i % 4 == 1 ? "Unknown" : i % 3 == 0 ? "Cycling" : "Running", startTs: workout, durationMin: Double(length), strain: 11.8, avgHr: 142, maxHr: 158, kcal: 480)] : []
         var sleep = [CachedSleepSession(startTs: bed, endTs: wake, efficiency: asleep / (Double(inBed) / 60) * 100, restingHr: nil, avgHrv: nil, stagesJSON: json, kind: "primary", sessionId: "demo-\(i)")]
         let nap = r.from + 14 * 3600
         if i % 4 == 1, nap + 1500 < end { sleep.append(CachedSleepSession(startTs: nap, endTs: nap + 1500, efficiency: 90, restingHr: nil, avgHrv: nil, stagesJSON: nil, kind: "nap", sessionId: "demo-nap-\(i)")) }

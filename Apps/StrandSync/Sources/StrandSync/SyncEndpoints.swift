@@ -54,6 +54,8 @@ public final class MacSyncEndpoint {
     public var onAlarms: ((AlarmShare) async throws -> AlarmShareReply)?
     /// Takes the phone's profile (keeping it when it is newer) and answers with this Mac's, as it is then.
     public var onProfile: ((ScoringProfile) async throws -> ScoringProfile)?
+    /// A phone's workout labels changed the ones here.
+    public var onLabels: (() -> Void)?
     /// This Mac's `.local` name, sent with the scores so the phone still finds it at a new address.
     public var hostName: (() -> String?)?
     /// This Mac's current addresses, sent with its name.
@@ -172,7 +174,7 @@ public final class MacSyncEndpoint {
                     guard let onProfile else { throw ChannelError.remote("not available") }
                     let req = try JSONDecoder().decode(ScoringHandoffRequest.self, from: body)
                     let reply = try await ScoringHandoff.reply(to: req, store: ingestor.store, profile: try await onProfile(req.profile),
-                                                               now: Int(Date().timeIntervalSince1970))
+                                                               now: Int(Date().timeIntervalSince1970), labelsChanged: onLabels)
                     try await session.send(.scoring, try JSONEncoder().encode(reply))
                 } catch {
                     try? await session.send(.error, Data("scoring exchange unavailable: \(ChannelError.describe(error))".utf8))

@@ -406,7 +406,10 @@ final class WorkoutLabelTests: XCTestCase {
     }
 
     func testEveryTypeRoundTripsAndNoLoadMethodReadsIt() {
-        for t in ActivityType.allCases { XCTAssertEqual(ActivityType(rawValue: t.rawValue), t) }
+        for t in ActivityType.allCases {
+            XCTAssertEqual(ActivityType(rawValue: t.rawValue), t); XCTAssertEqual(ActivityType(shownAs: t.displayName), t)
+        }
+        XCTAssertEqual(ActivityType(shownAs: "Functional Fitness"), .strength); XCTAssertEqual(ActivityType(shownAs: "Curling"), .other)
         XCTAssertTrue(LoadMethod.allCases.allSatisfy { $0.descriptor.missingInput?.contains("activity") != true })
     }
 

@@ -120,10 +120,6 @@ struct PhoneDayFacts {
     }
 }
 
-extension WorkoutSummary {
-    var endTs: Int { startTs + Int((durationMin * 60).rounded()) }
-}
-
 /// Prepared days, kept until their data changes. The comparisons are cheap: unchanged arrays share storage.
 @MainActor
 final class PhoneFactsCache {

@@ -37,6 +37,8 @@ final class MacSyncService: ObservableObject {
     var takeAlarms: ((AlarmShare) -> AlarmShareReply)?
     /// Set by AppModel: adopts the iPhone's profile when it is newer and answers with this Mac's.
     var takeProfile: ((ScoringProfile) -> ScoringProfile?)?
+    /// Set by AppModel: the iPhone classified a workout.
+    var onLabels: (() -> Void)?
     /// Set by AppModel: the iPhone's alarm history was saved.
     var onAlarmHistory: (() -> Void)?
     /// Set by AppModel: called when a phone is paired (to build the detail it will ask for).
@@ -147,6 +149,7 @@ final class MacSyncService: ObservableObject {
                 guard let mine = await self?.takeProfile?(theirs) else { throw ChannelError.closed }
                 return mine
             }
+            ep.onLabels = { [weak self] in Task { @MainActor in self?.onLabels?() } }
             // The iPhone travels with the wearer: its zone changes date their days even when this Mac stays home.
             // `ZoneTimeline` announces a change, and AppModel re-scores. Fixture launches must not touch the real log.
             if LaunchMode.fixtureStore == nil {
