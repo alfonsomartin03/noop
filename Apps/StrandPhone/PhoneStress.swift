@@ -19,14 +19,12 @@ final class PhoneStressModel: ObservableObject {
     }
 
     nonisolated static let noticePrefix = "noop.stress."
-    private static let onKey = "noop.stress.alerts", alertsKey = "noop.stress.sent", declinedKey = "noop.stress.declined"
+    private static let onKey = "noop.stress.alerts", alertsKey = "noop.stress.sent"
 
     @Published private(set) var days: [String: StressAnalyzer.Day] = [:]
     @Published private(set) var loaded = false
     @Published private(set) var alertsOn: Bool
     @Published private(set) var alerts: [Alert] = []
-    /// The user said "Not now" to the invitation.
-    @Published private(set) var declined: Bool
     /// iOS doesn't let NOOP show notifications.
     @Published private(set) var noticesBlocked = false
     /// Alerts wait until the usual sleep times are known.
@@ -41,7 +39,6 @@ final class PhoneStressModel: ObservableObject {
     init(openStore: @escaping () async throws -> WhoopStore) {
         self.openStore = openStore
         alertsOn = defaults.bool(forKey: Self.onKey)
-        declined = defaults.bool(forKey: Self.declinedKey)
         alerts = defaults.data(forKey: Self.alertsKey).flatMap { try? JSONDecoder().decode([Alert].self, from: $0) } ?? []
         #if DEBUG
         if PhoneDemo.on { showDemo() }
@@ -111,14 +108,17 @@ final class PhoneStressModel: ObservableObject {
         }
     }
 
-    func decline() {
-        declined = true
-        if !PhoneOffline.on { defaults.set(true, forKey: Self.declinedKey) }
+    /// The newest measured level counts as "now" for this long: the strap reports every 10 to 15 minutes.
+    static let nowS = 1200
+    /// The newest measured window is high and recent. Today only.
+    var isHighNow: Bool {
+        guard let last = days[PhoneDays.today]?.readings.last(where: { $0.level != nil }) else { return false }
+        return last.level == .high && PhoneClock.now.timeIntervalSince1970 - Double(last.end) < Double(Self.nowS)
     }
 
     /// The newest alert still waiting for an answer, for a day.
     var question: Alert? {
-        alerts.last.flatMap { $0.right == nil && $0.closed != true && Date().timeIntervalSince1970 - Double($0.at) < 86_400 ? $0 : nil }
+        alerts.last.flatMap { $0.right == nil && $0.closed != true && PhoneClock.now.timeIntervalSince1970 - Double($0.at) < 86_400 ? $0 : nil }
     }
 
     /// nil closes the question without an answer.
@@ -144,13 +144,12 @@ final class PhoneStressModel: ObservableObject {
     }
 
     #if DEBUG
-    /// Made-up days: `-noop.demo.stress high|building|calm|empty|rough`, plus `-noop.demo.stressAlerts YES`.
+    /// Made-up days: `-noop.demo.stress high|asked|building|calm|empty|rough`, plus `-noop.demo.stressAlerts YES`.
     private func showDemo() {
-        let kind = defaults.string(forKey: "noop.demo.stress") ?? "calm", now = Int(Date().timeIntervalSince1970), zones = ZoneTimeline.shared
+        let kind = defaults.string(forKey: "noop.demo.stress") ?? "calm", now = Int(PhoneClock.now.timeIntervalSince1970), zones = ZoneTimeline.shared
         loaded = true
         alertsOn = defaults.bool(forKey: "noop.demo.stressAlerts")
-        declined = false
-        alerts = kind == "high" && alertsOn ? [Alert(at: now - 900)] : []
+        alerts = kind == "asked" || kind == "high" && alertsOn ? [Alert(at: now - 900)] : []
         guard kind != "empty" else { return }
         var t = now
         for back in 0..<PhoneRetention.days {
@@ -217,9 +216,11 @@ private extension StressAnalyzer.Level {
 private struct StressSummary {
     let isToday: Bool, day: StressAnalyzer.Day?
     let title: String, detail: String
+    /// `detail` for the small card.
+    let short: String
     let tint: Color
 
-    init(_ label: String, _ day: StressAnalyzer.Day?, now: Int = Int(Date().timeIntervalSince1970)) {
+    init(_ label: String, _ day: StressAnalyzer.Day?, now: Int = Int(PhoneClock.now.timeIntervalSince1970)) {
         isToday = label == PhoneDays.today; self.day = day
         func clock(_ ts: Int) -> String { Date(timeIntervalSince1970: TimeInterval(ts)).formatted(date: .omitted, time: .shortened) }
         let scored = day?.readings.filter { $0.level != nil } ?? []
@@ -228,44 +229,44 @@ private struct StressSummary {
             title = "Building your baseline"
             detail = days < most ? "\(days) of \(most) days. NOOP first learns what is normal for you."
                 : "Almost there: NOOP needs a few more still moments."
+            short = days < most ? "\(days) of \(most) days" : "Almost there"
             tint = StrandPalette.scoreMissing
             return
         }
         guard let last = scored.last, let level = last.level else {
             title = isToday ? "Not measured yet" : "Not measured"
             detail = "NOOP measures when you are awake and still."
+            short = "Measures while you are still"
             tint = StrandPalette.scoreMissing
             return
         }
         let high = scored.filter { $0.level == .high }.count * StressAnalyzer.windowS / 60
         if isToday {
             title = level.name; tint = level.tint
-            detail = now - last.end < 900 ? "Now, compared with your usual" : "At \(clock(last.end)), when last measured"
+            detail = now - last.end < PhoneStressModel.nowS ? "Now, compared with your usual" : "At \(clock(last.end)), when last measured"
+            // The hour stays in view: an old level must not read as the present one.
+            short = (now - last.end < PhoneStressModel.nowS ? "Now" : "At \(clock(last.end))") + (day.runsHigh ? ", high most of today" : "")
         } else {
             // Past days: the level with the most measured time.
             let most = StressAnalyzer.Level.allCases.max { a, b in scored.filter { $0.level == a }.count < scored.filter { $0.level == b }.count } ?? level
             title = "Mostly \(most.name.lowercased())"; tint = most.tint
             detail = high == 0 ? "No high body stress measured" : "High for \(PhoneFormat.hm(Double(high))) of the measured time"
+            short = high == 0 ? "None of it high" : "High for \(PhoneFormat.hm(Double(high)))"
         }
     }
 }
 
-/// The day from midnight to midnight in 15-minute columns. Taller and warmer = higher; a dot = not measured.
-private struct StressTimeline: View {
+/// Bars for a stretch of a day: taller and warmer = higher; a dot = not measured.
+private struct StressBars: View {
     let day: StressAnalyzer.Day
-    var height: CGFloat = 56
-    private static let slotS = 900
+    let from: Int, to: Int, slotS: Int
 
     private struct Slot { var level: StressAnalyzer.Level?, asleep = false, past = false }
 
-    private var range: (from: Int, to: Int) {
-        ZoneTimeline.shared.dayRange(day.day) ?? ((day.readings.first?.start ?? 0), (day.readings.last?.end ?? 0))
-    }
-
-    private func slots(_ r: (from: Int, to: Int)) -> [Slot] {
-        var out = [Slot](repeating: Slot(), count: max(1, (r.to - r.from) / Self.slotS)), z = [[Double]](repeating: [], count: out.count)
-        for x in day.readings where x.start >= r.from {
-            let i = (x.start - r.from) / Self.slotS
+    private var slots: [Slot] {
+        var out = [Slot](repeating: Slot(), count: max(1, (to - from) / slotS)), z = [[Double]](repeating: [], count: out.count)
+        for x in day.readings where x.start >= from {
+            let i = (x.start - from) / slotS
             guard i < out.count else { continue }
             out[i].past = true
             if let v = x.z { z[i].append(v) } else if x.gap == .asleep { out[i].asleep = true }
@@ -275,22 +276,61 @@ private struct StressTimeline: View {
     }
 
     var body: some View {
-        let r = range, slots = slots(r)
-        VStack(spacing: 4) {
-            Canvas { ctx, size in
-                let step = size.width / CGFloat(slots.count), w = max(1.5, step - 1)
-                for (i, s) in slots.enumerated() where s.past {
-                    let x = CGFloat(i) * step
-                    if let l = s.level {
-                        let h = size.height * l.height
-                        ctx.fill(Path(roundedRect: CGRect(x: x, y: size.height - h, width: w, height: h), cornerRadius: w / 2), with: .color(StrandPalette.ink(l.tint)))
-                    } else {
-                        let color = s.asleep ? StrandPalette.sleepDeep.opacity(0.35) : StrandPalette.textTertiary.opacity(0.55)
-                        ctx.fill(Path(ellipseIn: CGRect(x: x, y: size.height - 2.5, width: min(w, 2.5), height: 2.5)), with: .color(color))
-                    }
+        let slots = slots
+        Canvas { ctx, size in
+            let step = size.width / CGFloat(slots.count), w = max(1.5, step - 1)
+            for (i, s) in slots.enumerated() where s.past {
+                let x = CGFloat(i) * step
+                if let l = s.level {
+                    let h = size.height * l.height
+                    ctx.fill(Path(roundedRect: CGRect(x: x, y: size.height - h, width: w, height: h), cornerRadius: w / 2), with: .color(StrandPalette.ink(l.tint)))
+                } else {
+                    let color = s.asleep ? StrandPalette.sleepDeep.opacity(0.35) : StrandPalette.textTertiary.opacity(0.55)
+                    ctx.fill(Path(ellipseIn: CGRect(x: x, y: size.height - 2.5, width: min(w, 2.5), height: 2.5)), with: .color(color))
                 }
             }
-            .frame(height: height)
+        }
+    }
+}
+
+/// The small card's mark: the last 12 hours of today, or a whole past day, in half hours. The words beside it say the level.
+private struct StressMark: View {
+    let day: StressAnalyzer.Day
+    var body: some View {
+        let r = ZoneTimeline.shared.dayRange(day.day) ?? (from: day.readings.first?.start ?? 0, to: day.readings.last?.end ?? 0)
+        // On the half hour, so the bars don't regroup with every reading.
+        let end = min(r.to, (Int(PhoneClock.now.timeIntervalSince1970) / 1800 + 1) * 1800), today = day.day == PhoneDays.today
+        StressBars(day: day, from: today ? end - 12 * 3600 : r.from, to: today ? end : r.to, slotS: today ? 1800 : 3600)
+            .frame(width: 104, height: 26).accessibilityHidden(true)
+    }
+}
+
+/// How many of the days a baseline needs are there.
+private struct StressBaselineMark: View {
+    let days: Int
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(0..<StressAnalyzer.minBaselineDays, id: \.self) { i in
+                Circle().fill(i < days ? StrandPalette.accent : StrandPalette.textTertiary.opacity(0.3)).frame(width: 8, height: 8)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The day from midnight to midnight in 15-minute columns.
+private struct StressTimeline: View {
+    let day: StressAnalyzer.Day
+    var height: CGFloat = 56
+
+    private var range: (from: Int, to: Int) {
+        ZoneTimeline.shared.dayRange(day.day) ?? ((day.readings.first?.start ?? 0), (day.readings.last?.end ?? 0))
+    }
+
+    var body: some View {
+        let r = range
+        VStack(spacing: 4) {
+            StressBars(day: day, from: r.from, to: r.to, slotS: 900).frame(height: height)
             HStack {
                 ForEach([0, 6, 12, 18, 24], id: \.self) { h in
                     Text(hour(h, r)).frame(maxWidth: .infinity, alignment: h == 0 ? .leading : h == 24 ? .trailing : .center)
@@ -318,72 +358,66 @@ private struct StressTimeline: View {
 
 // MARK: - card
 
-/// Body stress of `day` for the Today page. Reads its own model; needs `PhoneNav` and `PhoneStressModel` around it.
+/// Body stress of `day` in one row; the sheet behind it holds the timeline, its legend and the alerts. The card grows only
+/// for an action or an answer, one at a time. Needs `PhoneNav` and `PhoneStressModel` around it.
 struct PhoneStressCard: View {
     let day: String
     @EnvironmentObject private var nav: PhoneNav
     @EnvironmentObject private var stress: PhoneStressModel
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let d = stress.days[day], isToday = day == PhoneDays.today
         // An older day without readings has nothing to say.
         if stress.loaded, isToday || d?.readings.contains(where: { $0.level != nil }) == true {
-            let s = StressSummary(day, d)
-            VStack(alignment: .leading, spacing: 12) {
+            let s = StressSummary(day, d), ready = d?.progress.ready == true
+            VStack(alignment: .leading, spacing: 10) {
                 Button { nav.sheet = .stress } label: {
-                    VStack(alignment: .leading, spacing: 12) {
-                        PhoneCardHeader(title: "Body stress", symbol: "waveform.path", tint: StrandPalette.accent, opens: true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(s.title).font(.title2.bold()).foregroundStyle(d?.progress.ready == true ? StrandPalette.scoreInk(s.tint) : StrandPalette.textPrimary)
-                            Text(s.detail).font(.footnote).foregroundStyle(StrandPalette.textSecondary)
-                        }
-                        if let d, d.progress.ready {
-                            StressTimeline(day: d)
-                            if d.runsHigh {
-                                Text(isToday ? "Your body has run higher than usual most of today." : "Your body ran higher than usual most of this day.")
-                                    .font(.footnote).foregroundStyle(StrandPalette.statusWarningInk)
-                            }
-                            HStack(spacing: 5) {
-                                Circle().fill(StrandPalette.textTertiary).frame(width: 4, height: 4)
-                                Text("Dots: not measured, because you were moving or asleep").font(.caption).foregroundStyle(StrandPalette.textTertiary)
-                            }
-                            .accessibilityHidden(true)
-                        }
+                    PhoneCompactRow(symbol: "waveform.path", tint: StrandPalette.accent, title: "Body stress", value: s.title,
+                                    valueTint: ready ? StrandPalette.scoreInk(s.tint) : StrandPalette.textPrimary, detail: s.short) {
+                        if !ready { StressBaselineMark(days: d?.progress.days ?? 0) }
+                        else if let d, d.readings.contains(where: { $0.level != nil }) { StressMark(day: d) }
                     }
-                    .contentShape(Rectangle()).accessibilityElement(children: .combine)
                 }
-                .buttonStyle(PhonePressStyle()).accessibilityHint("Explains body stress")
-                if isToday { extra(d) }
+                .buttonStyle(PhonePressStyle()).accessibilityHint("Shows the day and what it means")
+                if isToday { extra }
             }
-            .phoneCard()
+            .phoneCard(padding: 12)
         }
     }
 
-    @ViewBuilder private func extra(_ d: StressAnalyzer.Day?) -> some View {
-        if let q = stress.question {
+    @ViewBuilder private var extra: some View {
+        if stress.isHighNow {
+            Button { nav.sheet = .breathe } label: { Label("Breathe for 2 minutes", systemImage: "wind").frame(maxWidth: .infinity, minHeight: 30) }
+                .buttonStyle(.borderedProminent).tint(StrandPalette.accent)
+        } else if let q = stress.question {
+            let layout = typeSize.phoneStacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
             Divider().overlay(StrandPalette.hairline)
-            HStack(spacing: 8) {
-                Text("The alert at \(PhoneFormat.when(Date(timeIntervalSince1970: TimeInterval(q.at)))): was this right?")
-                    .font(.footnote).foregroundStyle(StrandPalette.textSecondary)
-                Spacer(minLength: 4)
-                Button("Yes") { stress.answer(q, right: true) }.accessibilityLabel("Yes, the alert was right")
-                Button("No") { stress.answer(q, right: false) }.accessibilityLabel("No, the alert was wrong")
-                Button { stress.answer(q, right: nil) } label: { Image(systemName: "xmark").font(.caption.bold()) }
-                    .tint(StrandPalette.textTertiary).accessibilityLabel("Close the question")
+            layout {
+                Text("Alert at \(PhoneFormat.when(Date(timeIntervalSince1970: TimeInterval(q.at)))): was this right?")
+                    .font(.footnote).foregroundStyle(StrandPalette.textSecondary).frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 4) {
+                    answer("Yes", "Yes, the alert was right") { stress.answer(q, right: true) }
+                    answer("No", "No, the alert was wrong") { stress.answer(q, right: false) }
+                    Button { stress.answer(q, right: nil) } label: {
+                        Image(systemName: "xmark").font(.caption.bold()).foregroundStyle(StrandPalette.textTertiary)
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Close the question")
+                }
             }
-            .buttonStyle(.bordered).controlSize(.small).tint(StrandPalette.accentInk)
         } else if stress.alertsOn, stress.noticesBlocked {
-            Divider().overlay(StrandPalette.hairline)
             Text("Alerts are on, but notifications are off for NOOP in iOS Settings.").font(.footnote).foregroundStyle(StrandPalette.statusWarningInk)
-        } else if !stress.alertsOn, !stress.declined, d?.progress.ready == true {
-            Divider().overlay(StrandPalette.hairline)
-            HStack(spacing: 8) {
-                Text("Want a nudge to relax when it stays high?").font(.footnote).foregroundStyle(StrandPalette.textSecondary)
-                Spacer(minLength: 4)
-                Button("Not now") { stress.decline() }.buttonStyle(.plain).font(.footnote).foregroundStyle(StrandPalette.textTertiary).frame(minHeight: 44)
-                Button("Turn on") { stress.setAlerts(true) }.buttonStyle(.bordered).controlSize(.small).tint(StrandPalette.accentInk)
-            }
         }
+    }
+
+    private func answer(_ text: String, _ spoken: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Text(text).font(.footnote.weight(.semibold)).foregroundStyle(StrandPalette.accentInk)
+                .padding(.horizontal, 14).frame(minHeight: 32).background(StrandPalette.accent.opacity(0.14), in: Capsule())
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(spoken)
     }
 }
 
@@ -437,12 +471,27 @@ struct PhoneStressSheet: View {
                             Text(s.title).font(.title2.bold()).foregroundStyle(d?.progress.ready == true ? StrandPalette.scoreInk(s.tint) : StrandPalette.textPrimary)
                             Text(s.detail).font(.footnote).foregroundStyle(StrandPalette.textSecondary)
                         }
-                        if let d, d.progress.ready { StressTimeline(day: d, height: 96); times(d) }
+                        if let d, d.progress.ready {
+                            StressTimeline(day: d, height: 96)
+                            HStack(spacing: 5) {
+                                Circle().fill(StrandPalette.textTertiary).frame(width: 4, height: 4)
+                                Text("Dots: not measured, because you were moving or asleep").font(.caption).foregroundStyle(StrandPalette.textTertiary)
+                            }
+                            .accessibilityHidden(true)
+                            if d.runsHigh {
+                                Text(label == PhoneDays.today ? "Your body has run higher than usual most of today." : "Your body ran higher than usual most of this day.")
+                                    .font(.footnote).foregroundStyle(StrandPalette.statusWarningInk)
+                            }
+                            times(d)
+                        }
                         Button { breathing = true } label: { Label("Breathe", systemImage: "wind").frame(maxWidth: .infinity) }
                             .buttonStyle(.borderedProminent).controlSize(.large).tint(StrandPalette.accent)
                     }
                     .phoneCard()
                     VStack(alignment: .leading, spacing: 8) {
+                        if !stress.alertsOn {
+                            PhoneCardHeader(title: "Want a nudge to relax?", symbol: "bell.badge.fill", tint: StrandPalette.accent)
+                        }
                         PhoneStressAlertToggle().font(.subheadline.weight(.semibold)).foregroundStyle(StrandPalette.textPrimary)
                         Text(PhoneStressAlertToggle.note).font(.footnote).foregroundStyle(StrandPalette.textSecondary)
                     }
