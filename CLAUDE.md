@@ -1,0 +1,1 @@
+Start with `git status --short` and follow AGENTS.md, including its branch naming rules. Only in the lead session, for NOOP engineering tasks, use the project skill `/noop` with the original request unless already active. Infer the workflow without asking the user to select a mode or worker count.
