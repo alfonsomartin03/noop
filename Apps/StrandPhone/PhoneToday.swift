@@ -234,6 +234,7 @@ private struct PhoneRingingCard: View {
 struct PhoneTonightCard: View {
     /// False on Sleep ▸ Tonight itself.
     var opensSleep = true
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var alarms: AlarmController
     @EnvironmentObject private var collector: PhoneCollector
     @EnvironmentObject private var board: PhoneScoreboard
@@ -264,8 +265,9 @@ struct PhoneTonightCard: View {
     }
 
     private func schedule(_ r: SleepSchedule.Recommendation) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top) {
+        let row = typeSize.phoneStacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .top))
+        return VStack(alignment: .leading, spacing: 8) {
+            row {
                 time("Bed", r.bedMin, "moon.fill")
                 time("Wake", r.wakeMin, r.wakeSource == .alarm ? "alarm.fill" : "sunrise.fill")
             }
@@ -333,21 +335,23 @@ private extension PhoneSyncModel {
 private struct PhoneSyncCard: View {
     @EnvironmentObject private var sync: PhoneSyncModel
     @EnvironmentObject private var nav: PhoneNav
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if sync.needsAttention {
+            let row = typeSize.phoneStacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
+                row {
                     Image(systemName: !sync.showsProgress ? "exclamationmark.triangle.fill" : sync.macs.isEmpty ? "iphone" : "laptopcomputer")
                         .font(.callout.weight(.semibold)).foregroundStyle(StrandPalette.accentInk).frame(minWidth: 26)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(sync.macs.first?.name ?? "This iPhone").font(.subheadline.weight(.semibold))
                             .foregroundStyle(StrandPalette.textPrimary).lineLimit(2)
                         if !sync.showsProgress || sync.lowOnSpace {
-                            Text(sync.detail).font(.footnote).foregroundStyle(StrandPalette.textSecondary).lineLimit(3)
+                            Text(sync.detail).font(.footnote).foregroundStyle(StrandPalette.textSecondary)
                         }
                     }
-                    Spacer(minLength: 8)
+                    if !typeSize.phoneStacks { Spacer(minLength: 8) }
                     if sync.busy, sync.retrying {
                         ProgressView().accessibilityLabel("Looking for your Mac")
                     } else if !sync.showsProgress {
@@ -398,10 +402,10 @@ private struct PhoneSyncFooter: View {
     var body: some View {
         if !sync.needsAttention {
             PhoneQuietLine(symbol: "laptopcomputer", text: sync.quietLine) {
-                Button(sync.macs.isEmpty ? "Pair" : "Sync") {
-                    if sync.macs.isEmpty { nav.sheet = .settings } else { Task { await sync.refresh() } }
+                Button { if sync.macs.isEmpty { nav.sheet = .settings } else { Task { await sync.refresh() } } } label: {
+                    Text(sync.macs.isEmpty ? "Pair" : "Sync").fontWeight(.semibold).foregroundStyle(StrandPalette.accentInk)
+                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(Rectangle())
                 }
-                .fontWeight(.semibold).foregroundStyle(StrandPalette.accentInk).frame(minWidth: 44, minHeight: 44)
             }
         }
     }
