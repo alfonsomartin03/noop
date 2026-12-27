@@ -54,9 +54,9 @@ STRAND_SNAPSHOT_DIR=/tmp/noop-snapshots swift test --package-path Apps/StrandDes
 
 ## iPhone companion
 
-`StrandPhone` is an iOS 17 app target (bundle `com.noopapp.noop.phone`). It pairs with the Mac (Mac: Settings ▸ Sync & data ▸ iPhone sync ▸ Receive from iPhone, then Pair iPhone; phone: enter the Mac's address and tap Pair with Mac, then confirm the same code on both), finds the Mac by its `.local` name when that address changes, sends its outbox and shows the scores the Mac returns. It uses the strap only after you tap Strap ▸ Connect strap (turn on companion mode on the Mac first and pair the strap with the iPhone). From then on alarms, heart-rate broadcast and battery alerts are on the iPhone; it takes over the Mac's alarms at the first sync. The `bluetooth-central` background mode keeps the link while the app is not on screen. After an iPhone restart, or after swiping NOOP away in the app switcher, open it once.
+`StrandPhone` is an iOS 17 app target (bundle `com.noopapp.noop.phone`). It pairs with the Mac (Mac: Settings ▸ Sync & data ▸ iPhone sync ▸ Receive from iPhone, then Pair iPhone; phone: tap Pair with Mac, then confirm the same code on both), finds the Mac on the local network by itself (Bonjour, `_noop-sync._tcp`; allow Local Network on both devices), sends its outbox and shows the scores the Mac returns. It uses the strap only after you tap Strap ▸ Connect strap (turn on companion mode on the Mac first and pair the strap with the iPhone). From then on alarms, heart-rate broadcast and battery alerts are on the iPhone; it takes over the Mac's alarms at the first sync. The `bluetooth-central` background mode keeps the link while the app is not on screen. It syncs by itself when NOOP opens, when the iPhone joins Wi-Fi (if iOS has suspended NOOP, at the strap's next report, about every 10 minutes), during and after each strap download, and at a later strap report after a failed try (`AutoSync`). While it is on screen it retries within seconds. One connection serves a whole strap download, and the last sync stays connected until the Mac has scored what it got. The iPhone also sends a log of its sync attempts; the Mac keeps it as `iphone-sync.log` next to its store. After an iPhone restart, or after swiping NOOP away in the app switcher, open it once.
 
-Simulator check without a second device: run the Debug Mac app on a database copy with `NOOP_FIXTURE_STORE=<copy> … -noop.fixture.syncPair YES` (receiver on, pairing auto-accepted), then in the simulator app enter `127.0.0.1` and pair.
+Simulator check without a second device: run the Debug Mac app on a database copy with `NOOP_FIXTURE_STORE=<copy> … -noop.fixture.syncPair YES` (receiver on, pairing auto-accepted), then in the simulator app enter `127.0.0.1` and pair. While the installed app is running, add `-noop.fixture.syncPort 47801` and enter that port too.
 
 ```sh
 xcodegen generate
@@ -91,13 +91,16 @@ Settings row is hidden). Undecodable history is still archived (`OpenWhoop/undec
 ```sh
 xcodegen generate
 xcodebuild -project Strand.xcodeproj -scheme Strand -configuration Release -destination 'generic/platform=macOS' \
-  -derivedDataPath /tmp/noop-release ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO build
+  -derivedDataPath /tmp/noop-release ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
+  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build
+strip -S /tmp/noop-release/Build/Products/Release/NOOP.app/Contents/MacOS/NOOP   # local file paths
+codesign --force --sign - --entitlements Apps/Strand/Resources/Strand.entitlements /tmp/noop-release/Build/Products/Release/NOOP.app
 Tools/release/make_dmg.sh /tmp/noop-release/Build/Products/Release/NOOP.app <version>   # NOOP-<version>.dmg
 ```
 
 The disk image holds `NOOP.app` and an Applications shortcut: users open it and drag NOOP onto Applications.
 
-The build uses the Apple Development signing identity configured in `Local.xcconfig`. On another Mac, Gatekeeper may require approval in System Settings ▸ Privacy & Security. GitHub distributes the Mac DMG. The companion iPhone target builds from the same source and uses Xcode for development installation. The 1.0 maintenance branch is `release/1.0`.
+Published builds are ad-hoc signed: an Apple Development signature would put the developer's Apple ID email in the app. After an update macOS may therefore ask again for Bluetooth, app data or keychain access, and Gatekeeper may require approval in System Settings ▸ Privacy & Security. GitHub distributes the Mac DMG. The companion iPhone target builds from the same source and uses Xcode for development installation. The 1.0 maintenance branch is `release/1.0`.
 
 ## Diagnostic tools
 
