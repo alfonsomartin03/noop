@@ -544,6 +544,20 @@ extension WhoopStore {
                 WHERE f IS NOT NULL
                 """)
         }
+        migrator.registerMigration("v27") { db in
+            // Body stress (docs/STRESS.md): one row per 5 minutes with what the strap recorded, already reduced, so a
+            // 14-day baseline outlives the raw data. `state`: why a window can or can't be measured. `context`: sleep or
+            // a workout around it. `hr`/`lnRmssd` only for a measurable window.
+            try db.create(table: "stressWindow") { t in
+                t.column("deviceId", .text).notNull()
+                t.column("start", .integer).notNull()
+                t.column("state", .text).notNull()
+                t.column("context", .text)
+                t.column("hr", .double)
+                t.column("lnRmssd", .double)
+                t.primaryKey(["deviceId", "start"])
+            }
+        }
         return migrator
     }
 }
