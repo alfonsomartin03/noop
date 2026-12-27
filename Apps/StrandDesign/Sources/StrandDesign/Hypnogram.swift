@@ -194,6 +194,10 @@ public struct Hypnogram: View {
                         hoverIndex = nil; hoverX = nil
                     }
                 }
+                .modifier(TouchScrub(enabled: showsHover) { p in
+                    if scrubsByMinute { hoverX = p.map { min(max($0.x, 0), geo.size.width) } }
+                    else { hoverIndex = p.flatMap { intervalIndex(atX: $0.x, in: geo.size) } }
+                })
             }
             .frame(height: height)
             if showsTimeAxis { timeAxis.frame(height: 14) }

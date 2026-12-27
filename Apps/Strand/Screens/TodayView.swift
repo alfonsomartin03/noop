@@ -356,7 +356,7 @@ struct ConnectionStrip: View {
                     Text(model.sync.companionMode ? "Your iPhone collects from the strap" : "WHOOP not connected")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(StrandPalette.textPrimary)
-                    Text(model.sync.companionMode ? "Companion mode: this Mac stores and scores what the iPhone sends."
+                    Text(model.sync.companionMode ? "Companion mode: this Mac keeps everything the iPhone sends and calculates the same scores."
                                                   : "Keep your strap nearby and connect to see live heart rate.")
                         .font(.system(size: 12)).foregroundStyle(StrandPalette.textSecondary)
                 }

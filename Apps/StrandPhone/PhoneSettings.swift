@@ -1,17 +1,21 @@
-import CoreBluetooth
 import StrandSync
 import SwiftUI
 import WhoopStore
 
-/// Pairing, the Mac's address and device checks, out of the way of the scores.
+/// Pairing, storage and the ways to the profile and Diagnostics, out of the way of the scores.
 struct PhoneSettingsView: View {
     @EnvironmentObject var sync: PhoneSyncModel
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var bluetooth = BluetoothProbe()
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    NavigationLink("Profile") { PhoneProfileView() }
+                    NavigationLink("Diagnostics") { PhoneDiagnosticsView() }
+                } footer: {
+                    Text("This iPhone calculates your scores itself, from your strap's data and your profile. Diagnostics shows whether everything works.")
+                }
                 Section {
                     TextField("Mac address (only if it isn't found)", text: $sync.host)
                         .keyboardType(.numbersAndPunctuation).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -27,7 +31,7 @@ struct PhoneSettingsView: View {
                 } header: {
                     Text("Your Mac")
                 } footer: {
-                    Text("On the Mac: Settings ▸ Sync & data ▸ iPhone sync ▸ Receive from iPhone, then Pair iPhone. Both devices must be on the same network; NOOP finds your Mac there by itself. Swipe a paired Mac to forget it.")
+                    Text("On the Mac: Settings ▸ Sync & data ▸ iPhone sync ▸ Receive from iPhone, then Pair iPhone. Both devices must be on the same network; NOOP finds your Mac there by itself. Swipe a paired Mac to forget it. The Mac keeps all your data for good and calculates the same scores.")
                 }
                 Section {
                     if let st = sync.storage {
@@ -37,7 +41,7 @@ struct PhoneSettingsView: View {
                         if let t = sync.pending.oldestTs {
                             LabeledContent("Oldest waiting", value: Date(timeIntervalSince1970: TimeInterval(t)).formatted(date: .abbreviated, time: .shortened))
                         }
-                        LabeledContent("Confirmed, deleted after 2 days", value: "\(st.waitingToDelete)")
+                        LabeledContent("Confirmed, kept until 10 days old", value: "\(st.waitingToDelete.formatted()) parts")
                         if let last = st.lastReceiptAt {
                             LabeledContent("Mac last confirmed", value: Date(timeIntervalSince1970: TimeInterval(last)).formatted(date: .abbreviated, time: .shortened))
                         }
@@ -53,11 +57,9 @@ struct PhoneSettingsView: View {
                 } header: {
                     Text("Storage")
                 } footer: {
-                    Text("Strap data stays here until your Mac confirms it has it, then is deleted two days later. If the Mac is away, data waits here; it is never deleted unconfirmed.")
+                    Text("This iPhone keeps 10 days of strap data, about 19 MB a day, and its scores. Older data is deleted once your Mac has confirmed it. If the Mac is away, data waits here; it is never deleted unconfirmed.")
                 }
                 Section("This iPhone") {
-                    LabeledContent("Bluetooth", value: bluetooth.state)
-                    Button("Check Bluetooth") { bluetooth.check() }
                     LabeledContent("App version", value: PhoneFormat.version)
                 }
             }
@@ -71,32 +73,6 @@ struct PhoneSettingsView: View {
             } message: {
                 Text("Check that your Mac shows \(sync.pairingCode ?? "").")
             }
-        }
-    }
-}
-
-/// Creates a central only when asked, so the permission prompt appears on a tap, never at launch. Never scans.
-@MainActor
-final class BluetoothProbe: NSObject, ObservableObject, CBCentralManagerDelegate {
-    @Published var state = "Not checked"
-    private var central: CBCentralManager?
-
-    func check() {
-        if central == nil { central = CBCentralManager(delegate: self, queue: nil) } else { update() }
-    }
-
-    nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        Task { @MainActor in self.update() }
-    }
-
-    private func update() {
-        switch central?.state {
-        case .poweredOn: state = "Ready"
-        case .poweredOff: state = "Off"
-        case .unauthorized: state = "Not allowed"
-        case .unsupported: state = "Unsupported"
-        case .resetting: state = "Resetting"
-        default: state = "Unknown"
         }
     }
 }

@@ -63,7 +63,7 @@ struct PhoneStrapView: View {
                     .confirmationDialog("Connect your strap to this iPhone?", isPresented: $confirmConnect, titleVisibility: .visible) {
                         Button("Connect") { collector.start() }
                     } message: {
-                        Text("First turn on companion mode in NOOP on your Mac (Settings ▸ Sync & data ▸ iPhone sync), and turn off or remove the WHOOP app. The strap talks to one device at a time.")
+                        Text("Turn off or remove the WHOOP app first. If NOOP on your Mac uses the strap, turn on companion mode there too (Settings ▸ Sync & data ▸ iPhone sync). The strap talks to one device at a time.")
                     }
             }
         } footer: {

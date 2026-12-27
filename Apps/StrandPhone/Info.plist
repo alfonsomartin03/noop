@@ -21,13 +21,13 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>NOOP connects directly to your WHOOP strap over Bluetooth to download its data, ring your alarms and change its settings. Data stays on this iPhone only until your Mac has it.</string>
+	<string>NOOP connects directly to your WHOOP strap over Bluetooth to download its data, calculate your scores, ring your alarms and change its settings. Data stays on this iPhone and your own Mac.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_noop-sync._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>NOOP sends your strap data to your own Mac on this network and gets your scores back. Nothing goes to the internet.</string>
+	<string>NOOP hands your strap data to your own Mac on this network, which keeps the full archive. Nothing goes to the internet.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIBackgroundModes</key>

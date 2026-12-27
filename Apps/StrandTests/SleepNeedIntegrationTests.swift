@@ -36,7 +36,7 @@ final class SleepNeedIntegrationTests: XCTestCase {
         XCTAssertEqual(estimate.debtMin, 630)
         XCTAssertEqual(estimate.upcomingMin, 540)
 
-        let phone = SummaryDetailBuilder.sleepNeedValues(day: last, nights: repo.sleepNeedNights, age: nil)
+        let phone = DeviceScoring.sleepNeedValues(day: last, nights: repo.sleepNeedNights, age: nil)
         XCTAssertEqual(phone["sleepDebtMin"], estimate.debtMin)
         XCTAssertEqual(phone["sleepTargetMin"], estimate.upcomingMin)
         XCTAssertEqual(phone["sleepDebtCoveredNights"], Double(estimate.coveredNights))
@@ -83,7 +83,7 @@ final class SleepNeedIntegrationTests: XCTestCase {
         let effort = try XCTUnwrap(repo.sleepExertion.upcoming[day])
         XCTAssertFalse(effort.isPartial)
         XCTAssertEqual(effort.load, summary.zoneLoad, accuracy: 1e-9)
-        let phone = SummaryDetailBuilder.sleepNeedValues(day: day, nights: repo.sleepNeedNights, age: nil, exertion: repo.sleepExertion)
+        let phone = DeviceScoring.sleepNeedValues(day: day, nights: repo.sleepNeedNights, age: nil, exertion: repo.sleepExertion)
         XCTAssertEqual(phone["sleepExertionMin"], effort.minutes)
         XCTAssertEqual(phone["sleepExertionStrain"], effort.strain)
         XCTAssertEqual(phone["sleepTargetMin"], 450 + effort.minutes)

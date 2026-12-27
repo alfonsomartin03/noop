@@ -1,6 +1,6 @@
 # NOOP architecture
 
-NOOP is a local companion for WHOOP 4.0/5.0 straps. The Mac archives incoming data and runs scoring. The iPhone, once the strap is paired to it, is the only device that talks to the strap: it collects, runs the alarms, holds the strap settings, syncs to the Mac and shows the returned daily summaries. `project.yml` defines both app targets and hosted Mac tests.
+NOOP is a local companion for WHOOP 4.0/5.0 straps. The iPhone, once the strap is paired to it, is the only device that talks to the strap: it collects, scores, keeps 10 days, runs the alarms, holds the strap settings and hands its raw data to the Mac. The Mac archives all raw data and scores it with the same code ([contract](sprints/PHONE_FIRST_SCORING.md)). `project.yml` defines both app targets and hosted Mac tests.
 
 ## Data flow
 
@@ -15,7 +15,8 @@ WHOOP strap ↔ BLEManager / Commands
                 Repository → SwiftUI screens / menu bar
 
 WHOOP ZIP/folder → StrandImport → WhoopImporter → WhoopStore
-iPhone collector → StrandSync → Mac archive → daily summaries → iPhone display
+iPhone collector → iPhone store (10 days) → DeviceScoring → iPhone screens
+                        └→ StrandSync → Mac archive (all raw data) → DeviceScoring → Mac screens
 Settings → Sync & data ↔ DataBackup ↔ user-selected database backup (restore = replacement + relaunch)
 AlarmController → AlarmPlanner / SmartWakeDecider → AlarmDeliveryTransaction → strap + notification (on the device holding the strap link; `AlarmShare` copies the list and history to the Mac)
 ```
@@ -24,18 +25,18 @@ AlarmController → AlarmPlanner / SmartWakeDecider → AlarmDeliveryTransaction
 
 ## Packages
 
-`Backend/` owns decoding, persistence, imports and scoring. Its packages can run without Xcode app targets. `Apps/` owns the app targets, their integration tests, shared UI and the sync transport. Dependencies point from Apps to Backend. The Mac app coordinates scoring through the backend package, and `DailySummary` in WhoopStore defines the records returned to the phone.
+`Backend/` owns decoding, persistence, imports and scoring. Its packages can run without Xcode app targets. `Apps/` owns the app targets, their integration tests, shared UI and the sync transport. Dependencies point from Apps to Backend. Both apps score through `DeviceScoring` in the backend package. `DailySummary` and `DayArchive` in WhoopStore define what the Mac returns to the phone for days it can't compute itself.
 
 | Package | Responsibility | Depends on |
 | --- | --- | --- |
 | `WhoopProtocol` | Frame verification/reassembly, 4.0/5.0 device families, packet/stream decoding, 5.0 messages, charging model, ops counters, bundled schema | — |
-| `WhoopStore` | Actor over GRDB: migrations (schema v25), source streams, sync receipts, phone outbox, returned score summaries, derived rows, provenance, training logs, alarm history, check-ins | WhoopProtocol, GRDB |
+| `WhoopStore` | Actor over GRDB: migrations (schema v26), source streams, sync receipts, phone outbox and its 10-day retention (`PhoneDayStore`), returned score summaries, derived rows, provenance, training logs, alarm history, check-ins | WhoopProtocol, GRDB |
 | `StrandAnalytics` | HRV, sleep staging/sessions, recovery, load/strain, workouts, causal baselines/replay, incremental scoring, alarms, health models | WhoopProtocol, WhoopStore |
 | `StrandImport` | WHOOP CSV export (ZIP or folder) parsing | WhoopProtocol, WhoopStore, ZIPFoundation |
 | `StrandDesign` | Palette, typography, motion, cards, charts, charging illustration, zone spectrum | — |
-| `StrandSync` | Phone → Mac batch envelope (version, digest), Mac archive ingest and receipts, phone outbox sync pass (#77), encrypted local-network session with code-confirmed pairing and Keychain trust (#79) | WhoopProtocol, WhoopStore |
+| `StrandSync` | Phone → Mac batch envelope (version, digest), Mac archive ingest and receipts, phone outbox sync pass with the archive check (#77), scoring handoff, encrypted local-network session with code-confirmed pairing and Keychain trust (#79) | WhoopProtocol, WhoopStore |
 
-The phone's screens live in `Apps/StrandPhone`: `PhoneRoot` (tabs, `PhoneNav` with the shared selected day), `PhoneToday`, `PhonePages` (Recovery, Sleep, Strain) and `PhoneHistory`. They read one prebuilt `ScoreIndex` from `PhoneScoreboard`; sync, strap and alarm status are observed only by the small views that show them, so a download doesn't redraw the scores.
+The phone's screens live in `Apps/StrandPhone`: `PhoneRoot` (tabs, `PhoneNav` with the shared selected day), `PhoneToday` (score rings first, then details), `PhonePages` (Recovery, Sleep, Strain), `PhoneTrends`, `PhoneHealth`, `PhoneWorkouts` and `PhoneLive`. `PhoneScoring` runs the scorer, `PhoneServices` connects strap, scoring, sync and alarms, and `PhoneDiagnostics` holds the event log and health checks. Pages read one prebuilt `ScoreIndex` from `PhoneScoreboard`; sync, strap and alarm status are observed only by the small views that show them, so a download doesn't redraw the scores.
 
 Manifests declare macOS 13 and iOS 17. The `StrandPhone` target shares the Mac’s Bluetooth and collection sources.
 

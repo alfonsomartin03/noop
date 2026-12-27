@@ -13,6 +13,7 @@ import WhoopStore
 //   known sessions  imported workouts attribute load, so a change there touches that day.
 //   range       the day's boundaries, which a recorded time-zone change can move. A stored date that no longer exists
 //               (skipped at the date line, or dated ahead of today after a zone was corrected) is removed.
+//   settled     a phone has deleted the raw data of older days: see `ScoringRequest.computableDays`.
 //   config      body profile and declared HRmax, for days still open only (see below).
 //
 // Causality: a finalized day keeps its calibration and config. A later measurement or profile edit can't silently rewrite
@@ -36,9 +37,14 @@ public struct ScoringRequest: Sendable {
     public var maxDays: Int
     /// Stop after this many recomputed days; nil = no limit.
     public var maxRecomputedDays: Int?
+    /// The days that may be recomputed; nil = every day (the Mac, which keeps all raw data). Any other stored day is
+    /// settled: it seeds later baselines and is never recomputed, blanked or deleted, whatever changed. The high-water
+    /// marks still pass late rows that only reach settled days.
+    public var computableDays: Set<String>?
 
     public init(rawId: String, profile: UserProfile, maxHROverride: Double?, scoringVersion: Int, now: Int,
-                maxDays: Int = 21, maxRecomputedDays: Int? = nil) {
+                maxDays: Int = 21, maxRecomputedDays: Int? = nil, computableDays: Set<String>? = nil) {
+        self.computableDays = computableDays
         self.rawId = rawId; self.profile = profile; self.maxHROverride = maxHROverride
         self.scoringVersion = scoringVersion; self.now = now; self.maxDays = maxDays
         self.maxRecomputedDays = maxRecomputedDays
@@ -50,6 +56,11 @@ public struct ScoringRequest: Sendable {
 /// Why a stored day can't be reused.
 public enum RecomputeReason: String, Sendable {
     case notScored, algorithm, range, input, knownSessions, config, baselines
+}
+
+public enum ScoringError: Error, Equatable {
+    /// Raw data of a day in this run was released while it was being read. Nothing was written; run again.
+    case rawReleased(String)
 }
 
 public struct ScoringOutcome: Sendable {
@@ -95,6 +106,19 @@ public enum IncrementalScorer {
             + "\(String(describing: b.lnRMSSDReference))|\(String(describing: b.restingHRReference))|\(b.sleepTargetMin)|"
             + "\(String(describing: b.skinTempReference))")
     }
+
+    /// For a device that keeps only the newest nights: dropping the oldest one moves the long averages in distant decimals
+    /// and their night count by one, which must not re-score every open day each morning.
+    static func coarseBaselineKey(_ b: AnalyticsEngine.ProfileBaselines) -> String {
+        func r(_ s: BaselineState?) -> String {
+            s.map { String(format: "%.2f/%.2f/%d/%d/", $0.baseline, $0.spread, min($0.nValid, Baselines.minNightsTrust), $0.nightsSinceUpdate)
+                + $0.status.rawValue } ?? "-"
+        }
+        return fingerprint("coarse|\(r(b.hrv))|\(r(b.restingHR))|\(r(b.resp))|\(String(describing: b.lnRMSSDReference))|"
+            + "\(String(describing: b.restingHRReference))|\(b.sleepTargetMin)|\(String(describing: b.skinTempReference))")
+    }
+
+    static func detailsPendingCursor(_ computedId: String) -> String { "score.detailsPending." + computedId }
 
     static func knownSessionsKey(_ sessions: [TimeSpan]) -> String {
         fingerprint(sessions.map { "\($0.start)-\($0.end)" }.sorted().joined(separator: ","))
@@ -158,10 +182,12 @@ public enum IncrementalScorer {
         for d in Set(states.keys).union(touched).subtracting(ranges.keys) where d <= today {
             if let r = ZoneTimeline.shared.dayRange(d) { ranges[d] = r }
         }
+        if let c = q.computableDays { ranges = ranges.filter { c.contains($0.key) } }
 
         // Stored dates the wearer's calendar doesn't have (any more). Their readings belong to neighbouring days, whose
         // ranges moved with them.
-        let gone = states.keys.filter { $0 > today || ZoneTimeline.shared.dayRange($0) == nil }.sorted()
+        let gone = states.keys.filter { $0 > today || ZoneTimeline.shared.dayRange($0) == nil }
+            .filter { q.computableDays?.contains($0) ?? true }.sorted()
 
         let generation = try await store.cursor(generationCursor(computedId)) ?? 0
         let algorithm = algorithmKey(scoringVersion: q.scoringVersion, generation: generation)
@@ -189,12 +215,18 @@ public enum IncrementalScorer {
             known.filter { $0.startTs >= r.from && $0.startTs < r.to }.map { TimeSpan($0.startTs, $0.endTs) }
         }
 
+        let revision = marks.values.reduce(0, +)
+        func baselineKey(_ b: AnalyticsEngine.ProfileBaselines) -> String {
+            q.computableDays == nil ? Self.baselineKey(b) : coarseBaselineKey(b)
+        }
         var reasons: [String: RecomputeReason] = [:]
         for (day, r) in ranges {
             // An old day beyond `maxDays` is only reconsidered when something reached it; a stale version there waits for
             // the re-score, which widens `maxDays` to cover it.
             reasons[day] = reason(state: states[day], range: r, algorithmKey: algorithm, configKey: config(day),
-                                  knownKey: knownSessionsKey(knownSessions(r)) + correctionsKey(r), hasNewInput: touched.contains(day))
+                                  knownKey: knownSessionsKey(knownSessions(r)) + correctionsKey(r), hasNewInput: touched.contains(day)
+                                    // An earlier batch of the same re-score already read everything stored.
+                                    && states[day]?.inputRevision != revision)
         }
         let horizon = ranges.keys.sorted().suffix(q.maxDays).first ?? today
         reasons = reasons.filter { $0.key >= horizon || touched.contains($0.key) }
@@ -229,7 +261,8 @@ public enum IncrementalScorer {
         // A stale algorithm or generation is the explicit re-score: its days resolve calibration again.
         var frozen: [String: HRCalibration] = [:]
         for r in try await store.loadRecords(deviceId: computedId, from: walk[0], to: walk[walk.count - 1])
-        where r.day != today && states[r.day]?.algorithmKey == algorithm {
+        // A finished day the Mac scored and this phone takes over keeps the Mac's calibration the same way.
+        where r.day != today && [algorithm, DayOrigin.mac].contains(states[r.day]?.algorithmKey) {
             guard let c = DayLoadRecord(row: r)?.calibration, c.version == HRCalibration.version, c.hrMax != nil else { continue }
             frozen[r.day] = c
         }
@@ -237,7 +270,6 @@ public enum IncrementalScorer {
         var batch = DerivedBatch()
         var detected: [WorkoutRow] = []
         var newStates: [DayScoreRow] = []
-        let revision = marks.values.reduce(0, +)
 
         let output = try await CausalReplay.run(
             days: walk, seed: seed, seedProvenance: seedProv, scoringVersion: q.scoringVersion,
@@ -257,7 +289,8 @@ public enum IncrementalScorer {
                     return DayScoreRow(day: day, algorithmKey: algorithm, configKey: config(day), inputRevision: revision,
                                        calibrationKey: fingerprint(calibration.map { "\($0)" } ?? "-"),
                                        baselineKey: baselineKey(baselines), knownSessionsKey: knownSessionsKey(sessions) + correctionsKey(range),
-                                       rangeStart: range.from, rangeEnd: range.to, finalized: closed, hasResult: res != nil)
+                                       rangeStart: range.from, rangeEnd: range.to, finalized: closed, hasResult: res != nil,
+                                       scoredAt: q.now)
                 }
                 // A night ending on this day can begin the previous evening: read from 16 h before the day starts
                 // (enough waking context for the HR reference) to the day's end.
@@ -305,6 +338,13 @@ public enum IncrementalScorer {
         if !truncated { batch.cursors = Dictionary(uniqueKeysWithValues: marks.map { (markCursor(computedId, $0.key), $0.value) }) }
 
         let done = output.processed
+        if q.computableDays != nil {
+            batch.cursors[detailsPendingCursor(computedId)] = 1
+            // Raw rows can be released while a run reads: a day scored on half its data must not be stored.
+            if let floor = try await store.rawFloor(), let d = done.first(where: { ranges[$0]!.from - contextBeforeS < floor }) {
+                throw ScoringError.rawReleased(d)
+            }
+        }
         try await store.writeDerived(batch, deviceId: computedId,
                                      scope: .replaceDays(done + gone, ranges: done.map { ranges[$0]!.from...(ranges[$0]!.to - 1) }))
         return ScoringOutcome(recomputed: done, reasons: reasons.filter { done.contains($0.key) }, remaining: remaining)

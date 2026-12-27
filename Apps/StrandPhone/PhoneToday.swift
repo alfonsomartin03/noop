@@ -4,35 +4,37 @@ import StrandSync
 import SwiftUI
 import WhoopStore
 
-/// The day at a glance: three scores, last night's vitals against your usual, sleep, activity, then tonight. The strap,
-/// alarm and sync parts watch their own objects, so a strap download doesn't redraw the scores.
+/// The day at a glance: the three score rings, then the details in the Mac's order, the day's heart rate, health and tonight. The
+/// strap, alarm and sync parts watch their own objects, so a strap download doesn't redraw the scores.
 struct PhoneTodayPage: View {
     @EnvironmentObject private var nav: PhoneNav
     @EnvironmentObject private var board: PhoneScoreboard
+    @EnvironmentObject private var profile: ProfileStore
 
     var body: some View {
-        let index = board.index, day = nav.active(index), s = index[day]
+        let index = board.index, day = nav.active(index), f = nav.facts.facts(day, board, profile)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header(day)
                 PhoneRingingCard()
                 PhoneSyncCard()
                 PhoneWeekStrip(activeDay: day, index: index, pick: nav.pick)
-                if let s {
-                    scores(s)
-                    vitals(s, index)
-                    Button { nav.tab = .sleep } label: { PhoneSleepCard(values: s.values) }.buttonStyle(PhonePressStyle())
-                    Button { nav.tab = .strain } label: { activity(s) }.buttonStyle(PhonePressStyle())
-                } else if board.loaded {
-                    PhoneNoScore(day: day, hasAny: !index.isEmpty)
+                if let r = f.record {
+                    rings(f)
+                    recovery(f); sleep(f); strain(f)
+                    PhoneHeartRateCard(facts: f, usualResting: board.baseline.usual("restingHr", before: day)) { nav.sheet = .live }
+                    health(f)
+                    PhoneTonightCard()
+                    PhoneScoredNote(record: r)
+                } else {
+                    if board.loaded { PhoneNoScore(day: day, hasAny: !index.isEmpty) }
+                    PhoneTonightCard()
                 }
-                PhoneTonightCard(target: index.newest.flatMap { index[$0]?.values["sleepTargetMin"] })
-                if let s { PhoneScoredNote(summary: s) }
                 PhoneSyncFooter()
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
         }
-        .background(PhoneBackdrop(tint: s?.values["recovery"].map { StrandPalette.recoveryColor($0) } ?? StrandPalette.accent))
+        .background(PhoneBackdrop(tint: f.values["recovery"].map { StrandPalette.recoveryColor($0) } ?? StrandPalette.accent))
         .modifier(PhonePullToSync())
     }
 
@@ -54,59 +56,95 @@ struct PhoneTodayPage: View {
         }
     }
 
-    private func scores(_ s: DailySummary) -> some View {
-        let v = s.values, rec = v["recovery"], asleep = v["totalSleepMin"], perf = v["sleepPerformance"], strain = v["strain"]
+    /// The quick summary: each ring opens its tab.
+    private func rings(_ f: PhoneDayFacts) -> some View {
+        let v = f.values, rec = v["recovery"], asleep = v["totalSleepMin"], share = f.sleepGoal(board.index).share, strain = v["strain"]
         return HStack(alignment: .top, spacing: 10) {
-            ring(.recovery) {
-                PhoneScoreRing(title: "Recovery", value: rec.map { "\(PhoneFormat.whole($0))%" }, fraction: (rec ?? 0) / 100,
-                               caption: rec.map(PhoneFormat.recoveryWord) ?? "No score",
-                               tint: rec.map { StrandPalette.recoveryColor($0) } ?? StrandPalette.scoreMissing)
-            }
-            ring(.sleep) {
-                PhoneScoreRing(title: "Sleep", value: perf.map { "\(PhoneFormat.whole($0))%" }, fraction: (perf ?? 0) / 100,
-                               caption: asleep.map(PhoneFormat.hm) ?? "No sleep", tint: StrandPalette.sleepLight)
-            }
-            ring(.strain) {
-                PhoneScoreRing(title: "Strain", value: strain.map(PhoneFormat.one), fraction: (strain ?? 0) / 21,
-                               caption: strain.map(PhoneFormat.strainWord) ?? "No score",
-                               tint: strain.map { StrandPalette.strainColor($0) } ?? StrandPalette.scoreMissing)
-            }
+            ring(.recovery, .init(title: "Recovery", value: rec.map { "\(PhoneFormat.whole($0))%" }, fraction: (rec ?? 0) / 100,
+                                  caption: rec.map(PhoneFormat.recoveryWord) ?? "No score",
+                                  tint: rec.map { StrandPalette.recoveryColor($0) } ?? StrandPalette.scoreMissing))
+            ring(.sleep, .init(title: "Sleep", value: share.map { "\(PhoneFormat.whole($0 * 100))%" }, fraction: share ?? 0,
+                               caption: asleep.map(PhoneFormat.hm) ?? "No sleep", tint: StrandPalette.sleepLight))
+            ring(.strain, .init(title: "Strain", value: strain.map(PhoneFormat.one), fraction: (strain ?? 0) / 21,
+                                caption: strain.map(PhoneFormat.strainWord) ?? "No score",
+                                tint: strain.map { StrandPalette.strainColor($0) } ?? StrandPalette.scoreMissing))
         }
         .phoneCard()
     }
 
-    private func ring<R: View>(_ tab: PhoneTab, @ViewBuilder _ label: () -> R) -> some View {
-        Button { nav.tab = tab } label: { label() }.buttonStyle(PhonePressStyle())
+    private func ring(_ tab: PhoneTab, _ ring: PhoneScoreRing) -> some View {
+        Button { nav.tab = tab } label: { ring }.buttonStyle(PhonePressStyle()).accessibilityHint("Opens \(ring.title)")
     }
 
-    private func vitals(_ s: DailySummary, _ index: ScoreIndex) -> some View {
-        Button { nav.tab = .recovery } label: {
-            PhoneTiles {
-                PhoneVitalTile(vital: .hrv, day: s, index: index)
-                PhoneVitalTile(vital: .restingHr, day: s, index: index)
-                PhoneVitalTile(vital: .respiration, day: s, index: index)
-                PhoneSkinTempTile(day: s)
+    /// The numbers behind a ring; the card opens the same tab.
+    private func details(_ tab: PhoneTab, _ title: String, _ symbol: String, tint: Color, _ chips: [PhoneChip]) -> some View {
+        Button { nav.tab = tab } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                PhoneCardHeader(title: title, symbol: symbol, tint: tint, opens: true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { ForEach(chips, id: \.label) { $0 } }
+                    VStack(spacing: 8) { ForEach(chips, id: \.label) { $0 } }
+                }
             }
+            .phoneCard().accessibilityElement(children: .combine)
         }
-        .buttonStyle(PhonePressStyle())
-        .accessibilityHint("Opens Recovery")
+        .buttonStyle(PhonePressStyle()).accessibilityHint("Opens \(title)")
     }
 
-    private func activity(_ s: DailySummary) -> some View {
-        let v = s.values
-        let facts = [v["activeMin"].map { "\(PhoneFormat.hm($0)) active" }, v["kcal"].map { "\(Int($0).formatted()) kcal" }]
-            .compactMap { $0 }.joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: 8) {
-            PhoneCardHeader(title: "Activity", symbol: "figure.run", tint: StrandPalette.sleepAwake,
-                            trailing: facts.isEmpty ? nil : facts, opens: true)
-            if let ws = s.workouts, !ws.isEmpty {
-                ForEach(Array(ws.enumerated()), id: \.offset) { _, w in PhoneWorkoutRow(workout: w) }
-            } else {
-                Text(s.workouts == nil ? "Activity details appear after your Mac sends them." : "No activities this day.")
-                    .font(.subheadline).foregroundStyle(StrandPalette.textSecondary)
+    private func recovery(_ f: PhoneDayFacts) -> some View {
+        let v = f.values
+        return details(.recovery, "Recovery", "heart.fill", tint: v["recovery"].map { StrandPalette.recoveryColor($0) } ?? StrandPalette.scoreMissing,
+                       [.init(label: "HRV", value: v["avgHrv"].map { "\(PhoneFormat.whole($0)) ms" }, tint: StrandPalette.metricPurple),
+                        .init(label: "Resting", value: v["restingHr"].map { "\(PhoneFormat.whole($0)) bpm" }, tint: StrandPalette.metricRose)])
+    }
+
+    private func strain(_ f: PhoneDayFacts) -> some View {
+        let v = f.values
+        return details(.strain, "Strain", "flame.fill", tint: v["strain"].map { StrandPalette.strainColor($0) } ?? StrandPalette.scoreMissing,
+                       [.init(label: "Active", value: v["activeMin"].map(PhoneFormat.hm), tint: StrandPalette.zone2),
+                        .init(label: "Energy", value: v["kcal"].map { "\(Int($0.rounded()).formatted()) kcal" }, tint: StrandPalette.metricAmber)])
+    }
+
+    private func sleep(_ f: PhoneDayFacts) -> some View {
+        let v = f.values, asleep = v["totalSleepMin"], restorative = v["deepMin"].flatMap { d in v["remMin"].map { d + $0 } }
+        return Button { nav.tab = .sleep } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                PhoneCardHeader(title: "Sleep", symbol: "bed.double.fill", tint: StrandPalette.sleepLight, trailing: PhoneFormat.night(v), opens: true)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(asleep.map(PhoneFormat.hm) ?? "No data").font(.title.bold().monospacedDigit())
+                        .foregroundStyle(asleep == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
+                    if asleep != nil { Text("asleep").font(.subheadline).foregroundStyle(StrandPalette.textSecondary) }
+                }
+                if let n = f.night, !n.stages.isEmpty {
+                    Hypnogram(intervals: n.stages, height: 84, showsStageAxis: false, showsHover: false).accessibilityHidden(true)
+                } else if asleep != nil {
+                    SleepStageBar(deep: v["deepMin"], rem: v["remMin"], light: v["lightMin"], awake: v["awakeMin"])
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { chips(v, restorative) }
+                    VStack(spacing: 8) { chips(v, restorative) }
+                }
             }
+            .phoneCard().accessibilityElement(children: .combine)
         }
-        .phoneCard()
+        .buttonStyle(PhonePressStyle()).accessibilityHint("Opens Sleep")
+    }
+
+    @ViewBuilder private func chips(_ v: [String: Double], _ restorative: Double?) -> some View {
+        PhoneChip(label: "Efficiency", value: v["efficiency"].map { "\(PhoneFormat.whole($0))%" }, tint: StrandPalette.statusPositive)
+        PhoneChip(label: "Restorative", value: restorative.map(PhoneFormat.hm), tint: StrandPalette.sleepDeep)
+    }
+
+    private func health(_ f: PhoneDayFacts) -> some View {
+        Button { nav.sheet = .health } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                PhoneCardHeader(title: "Health Monitor", symbol: "waveform.path.ecg.rectangle.fill", tint: StrandPalette.statusPositive, opens: true)
+                Text(f.monitor.headline).font(.subheadline)
+                    .foregroundStyle(f.monitor.deviations.isEmpty ? StrandPalette.textSecondary : StrandPalette.statusWarningInk)
+            }
+            .phoneCard().accessibilityElement(children: .combine)
+        }
+        .buttonStyle(PhonePressStyle()).accessibilityHint("Opens Health")
     }
 }
 
@@ -156,64 +194,97 @@ private struct PhoneRingingCard: View {
     }
 }
 
-/// Tonight's sleep target and the next alarm; opens the alarms.
-private struct PhoneTonightCard: View {
-    let target: Double?
+/// Tonight: the recommended bed and wake times above the next alarm, as on the Mac. The times open Sleep ▸ Tonight.
+struct PhoneTonightCard: View {
     @EnvironmentObject private var alarms: AlarmController
     @EnvironmentObject private var collector: PhoneCollector
+    @EnvironmentObject private var board: PhoneScoreboard
+    @EnvironmentObject private var profile: ProfileStore
     @EnvironmentObject private var nav: PhoneNav
 
     var body: some View {
-        Button { nav.sheet = .alarms } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                PhoneCardHeader(title: "Tonight", symbol: "moon.stars.fill", tint: StrandPalette.lavender, opens: true)
-                HStack(alignment: .top) {
-                    fact(target.map(PhoneFormat.hm) ?? "—", "sleep target")
-                    fact(alarms.next.map { $0.deadline.formatted(date: .omitted, time: .shortened) } ?? "Off", alarmNote)
+        // The target set today; nothing is guessed before today is scored.
+        let target = board.index[PhoneDays.today]?.values["sleepTargetMin"]
+        VStack(alignment: .leading, spacing: 12) {
+            PhoneCardHeader(title: "Tonight", symbol: "moon.stars.fill", tint: StrandPalette.lavender)
+            TimelineView(.everyMinute) { t in
+                if let r = PhoneSleepPlan.tonight(board.index, target: target, age: profile.sleepNeedAge, alarm: alarms.next?.deadline, now: t.date) {
+                    Button { nav.tonight = true; nav.tab = .sleep } label: { schedule(r) }.buttonStyle(PhonePressStyle())
+                        .accessibilityHint("Opens Sleep at Tonight")
+                } else {
+                    Text("Bed and wake times appear after a few nights of sleep.").font(.footnote).foregroundStyle(StrandPalette.textSecondary)
                 }
             }
-            .phoneCard()
+            Divider()
+            Button { nav.sheet = .alarms } label: { alarmRow }.buttonStyle(PhonePressStyle()).accessibilityHint("Opens Alarms")
         }
-        .buttonStyle(PhonePressStyle())
-        .accessibilityHint("Opens Alarms")
+        .phoneCard()
     }
 
-    private var alarmNote: String {
-        guard let n = alarms.next else { return "no alarm set" }
-        return collector.active ? "alarm, \(n.deadline.formatted(.dateTime.weekday(.wide)))" : "won't ring: connect the strap"
+    private func schedule(_ r: SleepSchedule.Recommendation) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top) {
+                time("Bed", r.bedMin, "moon.fill")
+                time("Wake", r.wakeMin, r.wakeSource == .alarm ? "alarm.fill" : "sunrise.fill")
+            }
+            Text("\(PhoneFormat.hm(Double(r.inBedMin))) in bed for \(PhoneFormat.hm(r.targetMin)) asleep"
+                 + (r.unmetMin > 0 ? " · \(PhoneFormat.hm(Double(r.unmetMin))) short" : ""))
+                .font(.footnote).foregroundStyle(StrandPalette.textSecondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()).accessibilityElement(children: .combine)
     }
 
-    private func fact(_ value: String, _ label: String) -> some View {
+    private func time(_ label: String, _ minutes: Int, _ symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(value).font(.system(.title2, design: .rounded).bold().monospacedDigit()).foregroundStyle(StrandPalette.textPrimary)
-            Text(label).font(.footnote).foregroundStyle(StrandPalette.textSecondary)
+            Label(label, systemImage: symbol).font(.footnote).foregroundStyle(StrandPalette.textSecondary)
+            Text(PhoneFormat.clock(minutes)).font(.title2.bold().monospacedDigit()).foregroundStyle(StrandPalette.textPrimary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+    }
+
+    private var alarmRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: alarms.next == nil ? "alarm" : "alarm.fill").foregroundStyle(StrandPalette.lavenderInk).frame(width: 26)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(alarms.next.map { "Alarm \($0.deadline.formatted(.dateTime.weekday(.abbreviated).hour().minute()))" } ?? "No alarm set")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(StrandPalette.textPrimary)
+                if alarms.next != nil, !collector.active {
+                    Text("Won't ring: connect the strap").font(.footnote).foregroundStyle(StrandPalette.statusWarningInk)
+                }
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(StrandPalette.textTertiary)
+        }
+        .frame(minHeight: 36).contentShape(Rectangle()).accessibilityElement(children: .combine)
     }
 }
 
 private extension PhoneSyncModel {
-    /// The sync card shows while there is something to do or know: not paired, syncing, a failed try, data waiting for
-    /// the Mac, possibly missing data or a nearly full iPhone.
+    /// The sync card shows while there is something to do or know: data moving, a failed try, possibly missing data or a
+    /// nearly full iPhone. No Mac, or one that is just away, is normal: scores don't need it.
     var needsAttention: Bool {
-        if macs.isEmpty || busy || strapDownloading || syncError != nil || lowOnSpace { return true }
+        if showsProgress || lowOnSpace || (syncError != nil && !macAway) { return true }
         if let lost = storage?.possiblyLost, !lost.isEmpty { return true }
-        return PhoneFormat.waiting(pending) != nil
+        return false
     }
     /// The bars show while data moves, not while NOOP only looks for a Mac that didn't answer.
-    var showsProgress: Bool { !macs.isEmpty && ((busy && !retrying) || strapDownloading) }
+    var showsProgress: Bool { strapDownloading || (!macs.isEmpty && busy && !retrying && !macAway) }
     var lowOnSpace: Bool { freeBytes.map { $0 < Self.lowSpaceBytes } ?? false }
 
     var detail: String {
-        if lowOnSpace { return "iPhone almost full: collection is at risk until your Mac takes the data" }
-        if macs.isEmpty { return "Pair to get your scores" }
-        if let lost = storage?.possiblyLost, !lost.isEmpty { return "Some data may be missing on your Mac — see Settings" }
-        var parts: [String] = []
-        if syncError != nil { parts.append(retrying || !busy ? "Sync didn't finish; NOOP tries again by itself. Details in Settings" : "Syncing") }
-        if let last = lastSync { parts.append("Synced \(PhoneFormat.when(last))") }
-        if syncError == nil, pending.rows > 0 { parts.append("New data for your Mac") }
-        return parts.isEmpty ? "Pull down or tap Sync" : parts.joined(separator: " · ")
+        if lowOnSpace {
+            return macs.isEmpty ? "iPhone almost full: free up space or pair your Mac, or new strap data can't be saved"
+                                : "iPhone almost full: collection is at risk until your Mac takes the data"
+        }
+        if let lost = storage?.possiblyLost, !lost.isEmpty { return "Some data may be missing on your Mac. See Settings" }
+        if syncError != nil { return "Sync didn't finish; NOOP tries again by itself. Details in Diagnostics" }
+        return lastSync.map { "Synced \(PhoneFormat.when($0))" } ?? "Pull down or tap Sync"
+    }
+
+    var quietLine: String {
+        guard let mac = macs.first else { return "Not paired with a Mac" }
+        if macAway { return "\(mac.name) is away · your data waits here" }
+        return [mac.name, lastSync.map { "Synced \(PhoneFormat.when($0))" }].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -225,10 +296,10 @@ private struct PhoneSyncCard: View {
         if sync.needsAttention {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
-                    Image(systemName: sync.syncError != nil && !sync.showsProgress ? "exclamationmark.triangle.fill" : "laptopcomputer")
+                    Image(systemName: !sync.showsProgress ? "exclamationmark.triangle.fill" : sync.macs.isEmpty ? "iphone" : "laptopcomputer")
                         .font(.callout.weight(.semibold)).foregroundStyle(StrandPalette.accentInk).frame(width: 26)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(sync.macs.first?.name ?? "Not paired with a Mac").font(.subheadline.weight(.semibold))
+                        Text(sync.macs.first?.name ?? "This iPhone").font(.subheadline.weight(.semibold))
                             .foregroundStyle(StrandPalette.textPrimary).lineLimit(2)
                         if !sync.showsProgress || sync.lowOnSpace {
                             Text(sync.detail).font(.footnote).foregroundStyle(StrandPalette.textSecondary).lineLimit(3)
@@ -238,16 +309,16 @@ private struct PhoneSyncCard: View {
                     if sync.busy, sync.retrying {
                         ProgressView().accessibilityLabel("Looking for your Mac")
                     } else if !sync.showsProgress {
-                        Button(sync.macs.isEmpty ? "Pair" : "Sync") {
-                            if sync.macs.isEmpty { nav.sheet = .settings } else { Task { await sync.refresh() } }
+                        Button(sync.macs.isEmpty ? "Pair" : sync.syncError != nil ? "Details" : "Sync") {
+                            if sync.macs.isEmpty { nav.sheet = .settings } else if sync.syncError != nil { nav.sheet = .diagnostics }
+                            else { Task { await sync.refresh() } }
                         }
                         .buttonStyle(.borderedProminent).tint(StrandPalette.accent)
                     }
                 }
                 if sync.showsProgress {
-                    PhoneSyncBar(title: "Sending to your Mac", symbol: "arrow.up", fraction: sync.progress.sending)
-                    PhoneSyncBar(title: sync.progress.source == .strap ? "Receiving from your strap"
-                                    : sync.waitingForScores ? "Receiving scores · your Mac is working them out" : "Receiving scores",
+                    if !sync.macs.isEmpty, !sync.macAway { PhoneSyncBar(title: "Sending to your Mac", symbol: "arrow.up", fraction: sync.progress.sending) }
+                    PhoneSyncBar(title: sync.progress.source == .strap ? "Receiving from your strap" : "Receiving from your Mac",
                                  symbol: "arrow.down", fraction: sync.progress.receiving)
                 }
             }
@@ -278,18 +349,20 @@ private struct PhoneSyncBar: View {
     }
 }
 
-/// Paired and idle: one quiet line.
+/// Nothing to do: one quiet line about the Mac.
 private struct PhoneSyncFooter: View {
     @EnvironmentObject private var sync: PhoneSyncModel
+    @EnvironmentObject private var nav: PhoneNav
     var body: some View {
         if !sync.needsAttention {
             HStack(spacing: 8) {
                 Image(systemName: "laptopcomputer").foregroundStyle(StrandPalette.textTertiary)
-                Text([sync.macs.first?.name, sync.lastSync.map { "Synced \(PhoneFormat.when($0))" }].compactMap { $0 }.joined(separator: " · "))
-                    .lineLimit(1)
+                Text(sync.quietLine).lineLimit(2)
                 Spacer(minLength: 8)
-                Button("Sync") { Task { await sync.refresh() } }.fontWeight(.semibold).foregroundStyle(StrandPalette.accentInk)
-                    .frame(minWidth: 44, minHeight: 44)
+                Button(sync.macs.isEmpty ? "Pair" : "Sync") {
+                    if sync.macs.isEmpty { nav.sheet = .settings } else { Task { await sync.refresh() } }
+                }
+                .fontWeight(.semibold).foregroundStyle(StrandPalette.accentInk).frame(minWidth: 44, minHeight: 44)
             }
             .font(.footnote).foregroundStyle(StrandPalette.textSecondary)
         }
@@ -305,19 +378,24 @@ struct PhoneWeekStrip: View {
     var body: some View {
         let cal = PhoneDays.cal, today = PhoneDays.today
         let week = ScoreHistory.week(containing: activeDay, calendar: cal), atEnd = (week.last ?? "") >= today
+        let oldest = index.oldest ?? today, atStart = (week.first ?? "") <= oldest
         HStack(spacing: 2) {
-            arrow("chevron.left", "Previous week") { shift(-7) }
-            ForEach(week, id: \.self) { tile($0, cal: cal, today: today) }
+            arrow("chevron.left", "Previous week") { shift(-7) }.opacity(atStart ? 0.3 : 1).disabled(atStart)
+            ForEach(week, id: \.self) { tile($0, cal: cal, off: $0 > today || $0 < oldest) }
             arrow("chevron.right", "Next week") { shift(7) }.opacity(atEnd ? 0.3 : 1).disabled(atEnd)
         }
         .contentShape(Rectangle())
         .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { g in
             guard abs(g.translation.width) > 2 * abs(g.translation.height) else { return }
-            if g.translation.width > 0 { shift(-7) } else if !atEnd { shift(7) }
+            if g.translation.width > 0 { if !atStart { shift(-7) } } else if !atEnd { shift(7) }
         })
     }
 
-    private func shift(_ delta: Int) { ScoreHistory.shift(activeDay, by: delta, calendar: PhoneDays.cal).map(pick) }
+    /// The same weekday in the other week, or the nearest day this iPhone has.
+    private func shift(_ delta: Int) {
+        guard let day = ScoreHistory.shift(activeDay, by: delta, calendar: PhoneDays.cal) else { return }
+        pick(max(min(day, PhoneDays.today), index.oldest ?? day))
+    }
 
     private func arrow(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -327,8 +405,8 @@ struct PhoneWeekStrip: View {
         .buttonStyle(.plain).accessibilityLabel(label)
     }
 
-    private func tile(_ day: String, cal: Calendar, today: String) -> some View {
-        let date = ScoreHistory.noon(day, calendar: cal), selected = day == activeDay, future = day > today
+    private func tile(_ day: String, cal: Calendar, off: Bool) -> some View {
+        let date = ScoreHistory.noon(day, calendar: cal), selected = day == activeDay
         let rec = index[day]?.values["recovery"]
         return Button { pick(day) } label: {
             VStack(spacing: 4) {
@@ -344,9 +422,9 @@ struct PhoneWeekStrip: View {
             .frame(maxWidth: .infinity).padding(.vertical, 8)
             .background(selected ? Color(red: 0, green: 0.42, blue: 0.85) : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .contentShape(Rectangle())
-            .opacity(future ? 0.35 : 1)
+            .opacity(off ? 0.35 : 1)
         }
-        .buttonStyle(.plain).disabled(future)
+        .buttonStyle(.plain).disabled(off)
         .accessibilityLabel(date.map { $0.formatted(date: .complete, time: .omitted) } ?? day)
         .accessibilityValue(rec.map { "recovery \(PhoneFormat.whole($0)) percent" } ?? "no score")
         .accessibilityAddTraits(selected ? .isSelected : [])

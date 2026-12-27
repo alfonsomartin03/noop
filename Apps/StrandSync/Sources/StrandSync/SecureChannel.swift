@@ -114,6 +114,10 @@ enum RecordType: UInt8 {
     case summaries = 0x03
     /// The phone's alarms and their history. A Mac from before this message closes the session on it.
     case alarms = 0x04
+    /// `ScoringHandoff`, last in a session; and what the archive holds, first in one. A Mac from before these messages
+    /// closes the session on them.
+    case scoring = 0x05
+    case inventory = 0x06
     case error = 0xFF
 }
 

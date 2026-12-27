@@ -1,8 +1,8 @@
 import Foundation
 import WhoopStore
 
-/// The cached daily summaries arranged once for display, so a redraw looks days up instead of rebuilding dictionaries.
-/// Same rules as `ScoreHistory`: days are the Mac's labels, removed days are left out, and missing is never 0.
+/// Daily summaries arranged once for display, so a redraw looks days up instead of rebuilding dictionaries. Same rules as
+/// `ScoreHistory`: days are the labels they were scored under, removed days are left out, and missing is never 0.
 public struct ScoreIndex: Equatable, Sendable {
     /// Oldest first, one summary per day (the newest revision).
     public let days: [DailySummary]
@@ -36,10 +36,14 @@ public struct ScoreIndex: Equatable, Sendable {
         return .init(value: v.reduce(0, +) / Double(v.count), daysWithValue: v.count, daysAsked: count)
     }
 
-    /// Mean of `key` over the 30 days before `day`, which is what the phone compares a day with.
-    public func usual(_ key: String, before day: String, calendar: Calendar = .current) -> Double? {
-        ScoreHistory.shift(day, by: -1, calendar: calendar)
-            .flatMap { average(key, days: 30, through: $0, calendar: calendar) }?.value
+    /// What a day is compared with, as on the Mac (`DayMath.baseline`): the mean of the last 30 recorded values before
+    /// `day`, however old; nil with fewer than 3.
+    public func usual(_ key: String, before day: String) -> Double? {
+        var sum = 0.0, n = 0
+        for d in days[..<days.partitioningIndex { $0.day >= day }].reversed() where n < 30 {
+            if let v = d.values[key] { sum += v; n += 1 }
+        }
+        return n >= 3 ? sum / Double(n) : nil
     }
 }
 
@@ -55,7 +59,7 @@ private extension Array {
     }
 }
 
-/// One plain sentence about a night, from the Mac's numbers only.
+/// One plain sentence about a night, from its stored numbers only.
 public enum SleepBrief {
     /// Closer than this reads as "about your usual".
     public static let nearMin = 15.0

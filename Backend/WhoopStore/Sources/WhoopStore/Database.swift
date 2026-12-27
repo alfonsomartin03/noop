@@ -518,6 +518,32 @@ extension WhoopStore {
                 t.column("generation", .integer).notNull()
             }
         }
+        migrator.registerMigration("v26") { db in
+            // The iPhone scores by itself (docs/sprints/PHONE_FIRST_SCORING.md). `dayMinutes`: one byte per minute of a
+            // day's heart rate. `rawFloor`: first second with complete raw data on this phone; empty on the Mac, which
+            // never deletes. `tailDeletedAt`: when a released batch's events, battery and steps went (kept longer).
+            try db.create(table: "dayMinutes") { t in
+                t.column("deviceId", .text).notNull()
+                t.column("day", .text).notNull()
+                t.column("startTs", .integer).notNull()
+                t.column("bpm", .blob).notNull()
+                t.primaryKey(["deviceId", "day"])
+            }
+            try db.create(table: "rawFloor") { t in
+                t.column("id", .integer).primaryKey().check { $0 == 1 }
+                t.column("floor", .integer).notNull()
+            }
+            try db.alter(table: "syncOutbox") { t in t.add(column: "tailDeletedAt", .integer) }
+            try db.alter(table: "dayScoreState") { t in t.add(column: "scoredAt", .integer) }
+            // A phone from before this already deleted confirmed rows. A strap clock error can date a row in the future;
+            // nothing deleted is newer than its deletion.
+            try db.execute(sql: "UPDATE syncOutbox SET tailDeletedAt = deletedAt WHERE deletedAt IS NOT NULL")
+            try db.execute(sql: """
+                INSERT INTO rawFloor (id, floor)
+                SELECT 1, f FROM (SELECT MAX(MIN(tsHi, deletedAt)) + 1 AS f FROM syncOutbox WHERE deletedAt IS NOT NULL)
+                WHERE f IS NOT NULL
+                """)
+        }
         return migrator
     }
 }

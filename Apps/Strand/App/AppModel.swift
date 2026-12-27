@@ -142,6 +142,12 @@ final class AppModel: ObservableObject {
             if share.adopted { self.alarms.mirror(share.alarms, ownsStrapSlot: share.ownsStrapSlot) }
             return reply
         }
+        sync.takeProfile = { [weak self] theirs in
+            guard let self else { return nil }
+            // A fixture launch shares the real app's settings: it must not change them.
+            if LaunchMode.fixtureStore == nil, self.profile.adopt(theirs) { self.profileAdopted() }
+            return self.profile.scoringProfile
+        }
         // The wearer (or this Mac) changed time zone. Both are watched: when the iPhone reported the move first, the
         // timeline doesn't change again as this Mac follows, but the Mac's alarms still have to.
         Publishers.Merge(NotificationCenter.default.publisher(for: ZoneTimeline.didChange, object: ZoneTimeline.shared),
@@ -192,6 +198,16 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The iPhone sent a newer profile: days still open here are scored again with it.
+    private func profileAdopted() {
+        Task { @MainActor in
+            await scoreWhenFree()
+            await repo.refresh()
+            repo.dataVersion += 1
+            await refreshSummaryDetails()
+        }
+    }
+
     /// Score, waiting (bounded) for a run already in progress so that the latest input is included.
     @discardableResult
     private func scoreWhenFree() async -> Bool {
@@ -233,7 +249,7 @@ final class AppModel: ObservableObject {
                 await repo.refresh()
                 repo.dataVersion += 1
                 while refreshingSummaryDetails { try? await Task.sleep(nanoseconds: 200_000_000) }   // one that began before
-                await refreshSummaryDetails()
+                guard await refreshSummaryDetails() else { phoneScoringRetryAt = Date().addingTimeInterval(30); return }
                 sync.markScored(through: count)
             }
         }
@@ -420,26 +436,33 @@ final class AppModel: ObservableObject {
     /// Display-zone identity the phone's summaries were last built with.
     static let syncedZoneSchemeKey = "noop.sync.zoneScheme"
 
-    /// Recomputes the static per-day detail the paired iPhone shows for the last 3 days, plus up to 30 older scored
-    /// days that have none yet. Skipped entirely until an iPhone is paired (Mac-only users pay nothing).
-    func refreshSummaryDetails() async {
-        guard !sync.phones.isEmpty, !refreshingSummaryDetails else { return }
+    /// Rebuilds the detail numbers and chart minutes a paired iPhone gets: the last 3 days, every rescored one, kept days
+    /// without chart minutes, plus up to 30 older scored days without detail. Skipped entirely until an iPhone is paired
+    /// (Mac-only users pay nothing). False when something couldn't be saved.
+    @discardableResult
+    func refreshSummaryDetails() async -> Bool {
+        guard !sync.phones.isEmpty, !refreshingSummaryDetails else { return true }
         refreshingSummaryDetails = true
         defer { refreshingSummaryDetails = false }
-        guard let store = await repo.storeHandle() else { return }
+        guard let store = await repo.storeHandle() else { return false }
         let noopId = deviceId + "-noop"
         let recent = Array(repo.days.suffix(3).map(\.day))
         let rescored = intelligence.takeRecomputedDays()
         let missing = ((try? await store.daysMissingSummaryDetail(deviceId: noopId)) ?? []).suffix(30)
+        let kept = Array(repo.estimates.keys.sorted().suffix(PhoneRetention.days))
+        let unplotted = (try? await store.daysMissingExtras(deviceId: noopId, days: kept)) ?? kept
         // A display-zone change revises every scored day's zone minutes through the same summary path (#113).
         let scheme = profile.zoneScheme.identity
         let schemeChanged = UserDefaults.standard.string(forKey: Self.syncedZoneSchemeKey) != scheme
         let all = schemeChanged ? Array(repo.estimates.keys) : []
+        let inputs = profile.scoringProfile, now = Int(Date().timeIntervalSince1970)
         var failed = false
-        for day in Array(Set(recent + missing + all).union(rescored)).sorted() {
-            guard let detail = await SummaryDetailBuilder.build(day: day, repo: repo, profile: profile) else { continue }
-            do { try await store.setSummaryDetail(deviceId: noopId, day: day, detail: detail) } catch { failed = true }
+        let days = Array(Set(recent + missing + unplotted + all).union(rescored)).sorted()
+        for i in stride(from: 0, to: days.count, by: 10) {
+            do { try await DeviceScoring.buildDetails(store: store, rawId: deviceId, days: Array(days[i..<min(i + 10, days.count)]), profile: inputs, now: now) }
+            catch { failed = true }
         }
+        if failed { intelligence.putBackRecomputedDays(rescored) }
         if schemeChanged, !failed, profile.zoneScheme.identity == scheme {
             UserDefaults.standard.set(scheme, forKey: Self.syncedZoneSchemeKey)
         }
@@ -450,7 +473,7 @@ final class AppModel: ObservableObject {
         let eligible = SleepNeed.supportsAge(age)
         if syncedSleepNeedNights != nights || syncedSleepExertion != exertion || syncedSleepNeedEligibility != eligible {
             let days = Dictionary(uniqueKeysWithValues: repo.estimates.keys.map { day in
-                (day, SummaryDetailBuilder.sleepNeedValues(day: day, nights: nights, age: age, exertion: exertion))
+                (day, DeviceScoring.sleepNeedValues(day: day, nights: nights, age: age, exertion: exertion))
             })
             do {
                 try await store.refreshSleepNeedDetails(deviceId: noopId, byDay: days)
@@ -458,9 +481,10 @@ final class AppModel: ObservableObject {
                 syncedSleepExertion = exertion
                 syncedSleepNeedEligibility = eligible
             } catch {
-                // The next refresh tries again without advancing the snapshot.
+                failed = true   // the next refresh tries again without advancing the snapshot
             }
         }
+        return !failed
     }
 
 }

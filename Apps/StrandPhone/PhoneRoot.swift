@@ -1,10 +1,11 @@
+import StrandAnalytics
 import StrandDesign
 import StrandSync
 import SwiftUI
 import WhoopStore
 
-enum PhoneTab: String, Hashable { case today, recovery, sleep, strain, history }
-enum PhoneSheet: String, Identifiable { case strap, alarms, settings; var id: String { rawValue } }
+enum PhoneTab: String, Hashable { case today, recovery, sleep, strain, trends }
+enum PhoneSheet: String, Identifiable { case strap, alarms, settings, diagnostics, live, health, profile; var id: String { rawValue } }
 
 /// Where the user is: the tab, the day every page shows, and the open sheet.
 @MainActor
@@ -13,10 +14,27 @@ final class PhoneNav: ObservableObject {
     /// The picked day; nil follows the newest scored day.
     @Published var day: String?
     @Published var sheet: PhoneSheet?
+    /// Sleep shows the upcoming night instead of the picked day; Strain shows the workout list.
+    @Published var tonight = false
+    @Published var workouts = false
+    /// Prepared days: not published, pages read it while drawing.
+    let facts = PhoneFactsCache()
 
     init() {
         LaunchMode.fixtureTab.flatMap(PhoneTab.init).map { tab = $0 }
+        #if DEBUG
+        if PhoneDemo.on {
+            let d = UserDefaults.standard
+            d.string(forKey: "noop.demo.tab").flatMap(PhoneTab.init).map { tab = $0 }
+            sheet = d.string(forKey: "noop.demo.sheet").flatMap(PhoneSheet.init)
+            tonight = d.bool(forKey: "noop.demo.second"); workouts = tonight
+        }
+        #endif
         day = LaunchMode.fixtureDay
+        #if DEBUG
+        let back = UserDefaults.standard.integer(forKey: "noop.demo.back")
+        if PhoneDemo.on, back > 0 { day = ScoreHistory.shift(PhoneDays.today, by: -back, calendar: PhoneDays.cal) }
+        #endif
     }
 
     func active(_ index: ScoreIndex) -> String { day ?? index.newest ?? PhoneDays.today }
@@ -29,55 +47,97 @@ final class PhoneNav: ObservableObject {
     }
 }
 
-/// The app's five tabs, in the Mac's order. Everything is static daily numbers the Mac sent: no samples, curves or trend
-/// charts (owner display rule, docs/sprints/PHONE_MAC_ARCHIVE.md).
+/// The app's five tabs, in the Mac's order. Scores, curves and trends come from this iPhone's own 10 days
+/// (docs/sprints/PHONE_FIRST_SCORING.md).
 struct PhoneRootView: View {
     @StateObject private var nav = PhoneNav()
 
     var body: some View {
+        #if DEBUG
+        if PhoneDemo.on { PhoneDemoFrame { tabs } } else { tabs }
+        #else
+        tabs
+        #endif
+    }
+
+    private var tabs: some View {
         TabView(selection: $nav.tab) {
             PhoneTodayPage().tabItem { Label("Today", systemImage: "square.grid.2x2.fill") }.tag(PhoneTab.today)
             PhoneRecoveryPage().tabItem { Label("Recovery", systemImage: "heart.fill") }.tag(PhoneTab.recovery)
             PhoneSleepPage().tabItem { Label("Sleep", systemImage: "bed.double.fill") }.tag(PhoneTab.sleep)
             PhoneStrainPage().tabItem { Label("Strain", systemImage: "flame.fill") }.tag(PhoneTab.strain)
-            PhoneHistoryPage().tabItem { Label("History", systemImage: "calendar") }.tag(PhoneTab.history)
+            PhoneTrendsPage().tabItem { Label("Trends", systemImage: "chart.xyaxis.line") }.tag(PhoneTab.trends)
         }
         .tint(StrandPalette.accentInk)
-        .environmentObject(nav)
         .sensoryFeedback(.selection, trigger: nav.day)
         .sheet(item: $nav.sheet) { sheet in
-            switch sheet {
-            case .strap: PhoneStrapView()
-            case .alarms: PhoneAlarmsView()
-            case .settings: PhoneSettingsView()
-            }
+            #if DEBUG
+            content(sheet).modifier(PhoneDemoMark())
+            #else
+            content(sheet)
+            #endif
+        }
+        .environmentObject(nav)
+    }
+
+    @ViewBuilder private func content(_ sheet: PhoneSheet) -> some View {
+        switch sheet {
+        case .strap: PhoneStrapView()
+        case .alarms: PhoneAlarmsView()
+        case .settings: PhoneSettingsView()
+        case .diagnostics: PhoneDiagnosticsSheet()
+        case .live: PhoneLiveView()
+        case .health: PhoneHealthView()
+        case .profile: PhoneProfileSheet()
         }
     }
 }
 
-/// The frame of the Recovery, Sleep and Strain tabs: title, day stepper, content for the day on screen.
-struct PhoneDayPage<Content: View>: View {
+/// The profile form on its own; Settings pushes the same form.
+private struct PhoneProfileSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            PhoneProfileView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+}
+
+/// The frame of the Recovery, Sleep and Strain tabs: title, optional view switch, day stepper, content for the day.
+struct PhoneDayPage<Content: View, Other: View>: View {
     let title: String
     let tint: Color
-    @ViewBuilder let content: (DailySummary, ScoreIndex) -> Content
+    /// The page's second view (Tonight, Workouts) and its switch; nil for a page that only shows days.
+    var second: (name: String, on: Binding<Bool>)?
+    @ViewBuilder let content: (PhoneDayFacts) -> Content
+    @ViewBuilder let other: () -> Other
     @EnvironmentObject private var nav: PhoneNav
     @EnvironmentObject private var board: PhoneScoreboard
+    @EnvironmentObject private var profile: ProfileStore
 
     var body: some View {
-        let day = nav.active(board.index)
+        let day = nav.active(board.index), showsOther = second?.on.wrappedValue ?? false
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     Text(title).font(.largeTitle.bold()).foregroundStyle(StrandPalette.textPrimary)
-                        .accessibilityAddTraits(.isHeader)
+                        .lineLimit(1).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 8)
-                    PhoneDayStepper(day: day)
+                    if !showsOther { PhoneDayStepper(day: day, oldest: board.index.oldest) }
                 }
-                if let s = board.index[day] {
-                    content(s, board.index)
-                    PhoneScoredNote(summary: s)
-                } else if board.loaded {
-                    PhoneNoScore(day: day, hasAny: !board.index.isEmpty)
+                if let second {
+                    Picker("\(title) view", selection: second.on) { Text("Day").tag(false); Text(second.name).tag(true) }.pickerStyle(.segmented)
+                }
+                if showsOther {
+                    other()
+                } else {
+                    let f = nav.facts.facts(day, board, profile)
+                    if let r = f.record {
+                        content(f)
+                        PhoneScoredNote(record: r)
+                    } else if board.loaded {
+                        PhoneNoScore(day: day, hasAny: !board.index.isEmpty)
+                    }
                 }
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
@@ -86,14 +146,23 @@ struct PhoneDayPage<Content: View>: View {
     }
 }
 
+extension PhoneDayPage where Other == EmptyView {
+    init(title: String, tint: Color, @ViewBuilder content: @escaping (PhoneDayFacts) -> Content) {
+        self.init(title: title, tint: tint, second: nil, content: content, other: { EmptyView() })
+    }
+}
+
 /// ‹ Yesterday ›: moves every page one day; tapping the name returns to the newest scored day.
 struct PhoneDayStepper: View {
     let day: String
+    /// The first day this iPhone still has; nothing to step to before it.
+    let oldest: String?
     @EnvironmentObject private var nav: PhoneNav
 
     var body: some View {
+        let atStart = oldest.map { day <= $0 } ?? true
         HStack(spacing: 0) {
-            arrow("chevron.left", "Previous day") { nav.step(-1, from: day) }
+            arrow("chevron.left", "Previous day") { nav.step(-1, from: day) }.disabled(atStart).opacity(atStart ? 0.3 : 1)
             Button { nav.day = nil } label: {
                 Text(PhoneFormat.dayTitle(day)).font(.subheadline.weight(.semibold)).foregroundStyle(StrandPalette.textPrimary)
                     .lineLimit(1).fixedSize()
@@ -116,32 +185,47 @@ struct PhoneDayStepper: View {
     }
 }
 
+/// Where the day's numbers came from, and that today can still change.
 struct PhoneScoredNote: View {
-    let summary: DailySummary
+    let record: PhoneDay
+
     var body: some View {
-        Text("Scored on your Mac \(PhoneFormat.when(Date(timeIntervalSince1970: TimeInterval(summary.changedAt))))")
-            .font(.caption).foregroundStyle(StrandPalette.textTertiary).frame(maxWidth: .infinity)
+        let when = PhoneFormat.when(Date(timeIntervalSince1970: TimeInterval(record.summary.changedAt)))
+        VStack(spacing: 2) {
+            Text(record.origin == .phone ? "Scored on this iPhone · \(when)" : "Scored on your Mac")
+            if record.summary.day == PhoneDays.today { Text("Still updating as your strap records") }
+        }
+        .font(.caption).foregroundStyle(StrandPalette.textTertiary).multilineTextAlignment(.center).frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }
 
-/// Nothing to show for the day, and why.
+/// Nothing to show for the day, and why. Scores come from wearing the strap; no Mac is needed.
 struct PhoneNoScore: View {
     let day: String
     let hasAny: Bool
-    @EnvironmentObject private var sync: PhoneSyncModel
+    @EnvironmentObject private var collector: PhoneCollector
+    @EnvironmentObject private var board: PhoneScoreboard
     @EnvironmentObject private var nav: PhoneNav
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if hasAny {
-                StrandNotice(symbol: "moon.zzz", title: "No scores for \(PhoneFormat.dayLong(day))",
-                             message: "Your Mac hasn't scored this day.")
+                if let oldest = board.index.oldest, day < oldest {
+                    StrandNotice(symbol: "calendar", title: "\(PhoneFormat.dayLong(day)) isn't on this iPhone",
+                                 message: "This iPhone keeps the last 10 days. Your full history is in NOOP on your Mac.")
+                } else {
+                    StrandNotice(symbol: "moon.zzz", title: "No scores for \(PhoneFormat.dayLong(day))",
+                                 message: day == PhoneDays.today ? "They appear once your strap's data for today arrives."
+                                                                 : "Your strap recorded nothing NOOP could score.")
+                }
                 Button("Show the newest day") { nav.day = nil }.buttonStyle(.borderedProminent).tint(StrandPalette.accent)
-            } else if sync.macs.isEmpty {
-                StrandNotice(symbol: "sparkles", title: "No scores yet", message: "Pair with your Mac to see the scores it calculates.")
             } else {
-                StrandNotice(symbol: "sparkles", title: "No scores yet",
-                             message: "They appear here after your Mac has scored a day. Pull down on Today to sync.")
+                StrandNotice(symbol: "sparkles", title: "Your scores are building",
+                             message: "Live heart rate works right away. Recovery, sleep and strain build over your next few nights of wear.")
+                if !collector.active {
+                    Button("Connect strap") { nav.sheet = .strap }.buttonStyle(.borderedProminent).tint(StrandPalette.accent)
+                }
             }
         }
     }
