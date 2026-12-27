@@ -30,3 +30,21 @@ Update only the guide affected by a change to ownership, a contract, routing or 
 ## Push early
 
 Commit and push each coherent, verified change to its relevant branch as soon as is reasonable; don't let finished work pile up locally. Push work that is unfinished or not yet verified to its topic branch, not to `main`. Stage only your own changes and check them for personal data first.
+
+## Release
+
+Publish a GitHub release without being asked once a verified change that users of either app would notice is on `main`. Group related changes that land together. Docs, tests, tools and refactors alone get none.
+
+Count up from the highest existing `v*` tag (`git fetch --tags`, then `git tag --sort=-v:refname | head -1`), never from memory. Raise one part by one and reset the parts after it:
+
+| Part | When | Example |
+| --- | --- | --- |
+| Patch | Fixes only | 3.1.0 → 3.1.1 |
+| Minor | New or changed features | 3.1.1 → 3.2.0 |
+| Major | A change in what the apps are for, or one that breaks existing data or setups | 3.2.0 → 4.0.0 |
+
+1. Set `MARKETING_VERSION` and raise `CURRENT_PROJECT_VERSION` by exactly one in [project.yml](project.yml), in the release's pull request. Both apps share them.
+2. After the merge, build and package from `main` as in [Release build](docs/BUILD.md#release-build): ad-hoc signed, no personal data.
+3. Create tag `vX.Y.Z` on that commit with `NOOP-X.Y.Z.dmg`, titled like the last release. The notes say what changed, how to install, what wasn't checked on hardware, and the disk image's SHA-256. Check the published checksum.
+
+Never reuse or move a published tag, or replace its disk image: fix a bad release with the next patch. If tests fail or a migration wasn't tried on a database copy, don't release; say what is missing.
