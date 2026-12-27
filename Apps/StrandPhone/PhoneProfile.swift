@@ -28,10 +28,10 @@ struct PhoneProfileView: View {
                 }
                 PhoneSavedNumber(label: "Weight", unit: "kg", kind: .weight, value: profile.enteredWeightKg, assumed: profile.weightKg) { profile.weightKg = $0 }
                 PhoneSavedNumber(label: "Height", unit: "cm", kind: .height, value: profile.enteredHeightCm, assumed: profile.heightCm) { profile.heightCm = $0 }
-                if !missing.isEmpty { Button("The grey values are right", action: confirm) }
+                if missing.contains(where: { $0 != "sex" }) { Button("The grey values are right", action: confirm) }
             } header: { Text("Body") } footer: {
                 Text(missing.isEmpty ? "Your scores use these. A change reaches your Mac with the next sync."
-                     : "Your scores need these. Until you enter them, they assume the grey values\(profile.sleepNeedAge == nil ? ", and your sleep need isn't estimated" : "").")
+                     : "Your scores need these. Until you enter them, they assume \(assumed)\(profile.sleepNeedAge == nil ? ", and your sleep need isn't estimated" : "").")
             }
             Section {
                 Stepper(value: Binding(get: { profile.hrMax }, set: { profile.hrMaxOverride = $0 }), in: 100...230) {
@@ -60,10 +60,14 @@ struct PhoneProfileView: View {
         }
     }
 
-    /// Setting a value marks it as entered, also when it stays the same.
+    private var assumed: String {
+        let sex = profile.enteredSex == nil ? ProfileStore.phoneSexes.first { $0.tag == profile.sex }?.name.lowercased() : nil
+        return [profile.phoneMissing == ["sex"] ? nil : "the grey values", sex].compactMap { $0 }.joined(separator: " and ")
+    }
+
+    /// The grey numbers, not the sex: that one isn't shown as a value. Setting a value marks it as entered, also when it stays the same.
     private func confirm() {
         if profile.sleepNeedAge == nil { let v = profile.age; profile.age = v }
-        if profile.enteredSex == nil { let v = profile.sex; profile.sex = v }
         if profile.enteredWeightKg == nil { let v = profile.weightKg; profile.weightKg = v }
         if profile.enteredHeightCm == nil { let v = profile.heightCm; profile.heightCm = v }
     }

@@ -97,7 +97,7 @@ final class PhoneServices: NSObject, UIApplicationDelegate, ObservableObject {
             self.attachAlarms()
             self.alarms.dutyChanged()
             self.refreshBackupNotices()
-            if on { BatteryMonitor.requestAuthorization(); self.sync.autoSync(.changed) }   // the Mac's alarms move here now
+            if on { if !PhoneSetup.isRunning { BatteryMonitor.requestAuthorization() }; self.sync.autoSync(.changed) }   // the Mac's alarms move here now
         }.store(in: &cancellables)
         sync.shareAlarms = { [weak self] client, store, mac in try await self?.shareAlarms(client, store, mac) }
         attachAlarms()

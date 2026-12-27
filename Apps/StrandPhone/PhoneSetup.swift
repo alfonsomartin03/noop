@@ -77,6 +77,7 @@ struct PhoneSetupView: View {
     @Environment(\.openURL) private var openURL
     @State private var notices = PhoneNotices.notAsked
     @State private var person = PhoneSetupBody()
+    @State private var typing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -87,13 +88,15 @@ struct PhoneSetupView: View {
             }
             .id(step)   // each step starts at its top
             .scrollBounceBehavior(.basedOnSize)
-            buttons
+            if !typing { buttons }   // the keyboard leaves room for the fields only
         }
         .background(PhoneBackdrop(tint: StrandPalette.accent))
         .tint(StrandPalette.accentInk)
         .modifier(PhoneNoticesWatch(state: $notices))
         .modifier(PhonePairingCode())
         .modifier(PhoneKeyboardDone())
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
         .onAppear { if person.isEmpty { person = PhoneSetupBody(profile) } }
     }
 
@@ -212,7 +215,7 @@ struct PhoneSetupView: View {
         let strap = collector.facts, missing = profile.phoneMissing
         heading("checkmark.circle.fill", strap.active ? "You're set" : "Almost there",
                 strap.active ? "Wear your strap to bed. Your first scores appear in the morning and get better over the next few nights."
-                    : "Your scores start once your strap is connected. You find it under Settings ▸ Strap.")
+                    : "Your scores start once your strap is connected. Connect it under Settings ▸ Strap.")
         VStack(alignment: .leading, spacing: 14) {
             result(strap.active, strap.ready ? "Strap connected" : strap.active ? "Looking for your strap" : "Strap not connected", "Settings ▸ Strap")
             result(missing.isEmpty, missing.isEmpty ? "About you" : "Missing: \(missing.formatted(.list(type: .and)))", "Settings ▸ Profile")
@@ -269,15 +272,17 @@ private struct PhoneSetupLine: View {
 
 private struct PhoneSetupSex: View {
     @Binding var sex: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
-        HStack {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
+        layout {
             Text("Sex")
-            Spacer()
+            if !typeSize.isAccessibilitySize { Spacer() }
             Picker("Sex", selection: $sex) {
                 if sex == nil { Text("Choose").tag(String?.none) }
                 ForEach(ProfileStore.phoneSexes, id: \.tag) { Text($0.name).tag(String?.some($0.tag)) }
             }
-            .labelsHidden()
+            .labelsHidden().padding(.horizontal, -12)   // the menu's own margin
         }
         .frame(minHeight: 32)
     }

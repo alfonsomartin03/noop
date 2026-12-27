@@ -112,7 +112,7 @@ private struct ProfileLine: View {
     var body: some View {
         let missing = profile.phoneMissing
         SettingsLine(page: .profile, title: "Profile", symbol: "person", tint: StrandPalette.metricRose,
-                     status: missing.isEmpty ? "Complete" : "Add \(missing.formatted(.list(type: .and)))", warns: !missing.isEmpty)
+                     status: missing.isEmpty ? "Complete" : missing.count > 2 ? "\(missing.count) to add" : "Add \(missing.joined(separator: " and "))", warns: !missing.isEmpty)
     }
 }
 
@@ -145,10 +145,14 @@ private struct NotificationsLine: View {
     }
 }
 
+private extension PhoneSyncModel {
+    var lowSpace: Bool { freeBytes.map { $0 < Self.lowSpaceBytes } ?? false }
+}
+
 private struct HelpLine: View {
     @EnvironmentObject private var sync: PhoneSyncModel
     var body: some View {
-        let full = sync.freeBytes.map { $0 < PhoneSyncModel.lowSpaceBytes } ?? false
+        let full = sync.lowSpace
         SettingsLine(page: .help, title: "Help", symbol: "questionmark.circle", tint: StrandPalette.accent, status: full ? "iPhone almost full" : "", warns: full)
     }
 }
@@ -156,27 +160,48 @@ private struct HelpLine: View {
 // MARK: - notifications
 
 /// Whether iOS lets NOOP show notifications.
-enum PhoneNotices { case allowed, denied, notAsked }
+enum PhoneNotices {
+    case allowed, denied, notAsked
 
-/// Reads the system's answer now and whenever NOOP comes back on screen, so also after its question.
+    fileprivate static let answered = Notification.Name("noop.notices.answered")
+
+    @MainActor static func ask() async {
+        guard !PhoneOffline.on else { return }
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        NotificationCenter.default.post(name: answered, object: nil)
+    }
+}
+
+/// Reads the system's answer now, after NOOP asked for it and whenever NOOP becomes active again. The question itself makes
+/// it inactive, and the answer can take a moment to be stored, so it is read twice then.
 struct PhoneNoticesWatch: ViewModifier {
     @Binding var state: PhoneNotices
-    @Environment(\.scenePhase) private var scenePhase
+    @State private var turn = 0
 
     func body(content: Content) -> some View {
-        content.task(id: scenePhase) {
-            #if DEBUG
-            if PhoneDemo.on {
-                switch UserDefaults.standard.string(forKey: "noop.demo.notices") { case "denied": state = .denied; case "ask": state = .notAsked; default: state = .allowed }
-                return
+        content
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in turn += 1 }
+            .onReceive(NotificationCenter.default.publisher(for: PhoneNotices.answered).receive(on: DispatchQueue.main)) { _ in turn += 1 }
+            .task(id: turn) {
+                await read()
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if !Task.isCancelled { await read() }
             }
-            #endif
-            state = switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
-            case .denied: .denied
-            case .notDetermined: .notAsked
-            default: .allowed
-            }
+    }
+
+    private func read() async {
+        #if DEBUG
+        if PhoneDemo.on {
+            switch UserDefaults.standard.string(forKey: "noop.demo.notices") { case "denied": state = .denied; case "ask": state = .notAsked; default: state = .allowed }
+            return
         }
+        #endif
+        let new: PhoneNotices = switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+        case .denied: .denied
+        case .notDetermined: .notAsked
+        default: .allowed
+        }
+        if new != state { state = new }
     }
 }
 
@@ -190,7 +215,7 @@ struct PhoneNoticesButton: View {
 
     static func act(_ state: PhoneNotices, _ openURL: OpenURLAction) {
         if state == .notAsked {
-            if !PhoneOffline.on { BatteryMonitor.requestAuthorization() }
+            Task { await PhoneNotices.ask() }
         } else {
             URL(string: UIApplication.openNotificationSettingsURLString).map { openURL($0) }
         }
@@ -371,6 +396,7 @@ struct PhoneHelpPage: View {
     @EnvironmentObject private var sync: PhoneSyncModel
 
     var body: some View {
+        let full = sync.lowSpace
         Form {
             Section {
                 NavigationLink { PhoneDiagnosticsView() } label: { Label("Check that everything works", systemImage: "stethoscope") }
@@ -379,7 +405,10 @@ struct PhoneHelpPage: View {
             } footer: { Text("Diagnostics finds what is wrong and says what to do. You can share its report.") }
             Section {
                 NavigationLink { PhoneStoragePage() } label: {
-                    LabeledContent("Storage", value: sync.storage.map { ByteCountFormatter.string(fromByteCount: Int64($0.databaseBytes), countStyle: .file) } ?? "")
+                    LabeledContent("Storage") {
+                        Text(full ? "iPhone almost full" : sync.storage.map { ByteCountFormatter.string(fromByteCount: Int64($0.databaseBytes), countStyle: .file) } ?? "")
+                            .foregroundStyle(full ? StrandPalette.statusWarningInk : .secondary)
+                    }
                 }
                 NavigationLink("Mac address") { PhoneMacAddressPage() }
             } header: { Text("Advanced") }
@@ -413,10 +442,11 @@ private struct PhoneStoragePage: View {
                 if let st = sync.storage { LabeledContent("NOOP data", value: ByteCountFormatter.string(fromByteCount: Int64(st.databaseBytes), countStyle: .file)) }
                 if let free = sync.freeBytes {
                     LabeledContent("Free on this iPhone", value: ByteCountFormatter.string(fromByteCount: free, countStyle: .file))
-                        .foregroundStyle(free < PhoneSyncModel.lowSpaceBytes ? StrandPalette.statusWarningInk : .primary)
+                        .foregroundStyle(sync.lowSpace ? StrandPalette.statusWarningInk : .primary)
                 }
             } footer: {
-                Text("This iPhone keeps 10 days of strap data, about 19 MB a day, and its scores. Older data is deleted once your Mac has confirmed it, never before.")
+                Text((sync.lowSpace ? "Free some space in iOS Settings ▸ General ▸ iPhone Storage, or new strap data can't be saved. " : "")
+                     + "This iPhone keeps 10 days of strap data, about 19 MB a day, and its scores. Older data is deleted once your Mac has confirmed it, never before.")
             }
             if let st = sync.storage {
                 Section("For your Mac") {

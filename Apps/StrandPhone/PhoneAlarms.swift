@@ -74,7 +74,10 @@ struct PhoneAlarmsPage: View {
                 reachLine(reach)
                 fix(reach)
                 TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                    if alarms.canSkipNext(at: ctx.date) { Button("I'm awake — skip this one") { alarms.skipNextAsAwake() } }
+                    if alarms.canSkipNext(at: ctx.date) {
+                        // The evening before, nobody is awake for it yet.
+                        Button(n.deadline.timeIntervalSince(ctx.date) < 5 * 3600 ? "I'm awake — skip this one" : "Skip this one") { alarms.skipNextAsAwake() }
+                    }
                 }
             } header: { Text("Next alarm") } footer: { status }
         } else if !collector.facts.active, !alarms.alarms.isEmpty {

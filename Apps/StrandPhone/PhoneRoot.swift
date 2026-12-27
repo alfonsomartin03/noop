@@ -77,9 +77,9 @@ struct PhoneRootView: View {
 
     var body: some View {
         #if DEBUG
-        if PhoneDemo.on { PhoneDemoFrame { tabs } } else { tabs }
+        if PhoneDemo.on { PhoneDemoFrame { PhoneSetupGate { tabs } } } else { PhoneSetupGate { tabs } }
         #else
-        tabs
+        PhoneSetupGate { tabs }
         #endif
     }
 
