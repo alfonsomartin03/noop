@@ -62,8 +62,20 @@ final class PhoneNav: ObservableObject {
 
     func active(_ index: ScoreIndex) -> String { day ?? index.newest ?? PhoneDays.today }
 
+    /// The shown day stands for now: today, or the newest day while none was picked.
+    func isNow(_ shown: String) -> Bool { day == nil || shown == PhoneDays.today }
+
     /// Any day up to today; today itself goes back to following the newest score.
     func pick(_ d: String) { day = d >= PhoneDays.today ? PhoneDays.today : d }
+
+    /// A new day starts at now: a day picked before it doesn't stay on screen.
+    func rollOver() {
+        let today = PhoneDays.today
+        guard today != lastToday else { return }
+        lastToday = today
+        if day != nil { day = nil }
+    }
+    private var lastToday = PhoneDays.today
 
     func step(_ delta: Int, from current: String) {
         ScoreHistory.shift(current, by: delta, calendar: PhoneDays.cal).map(pick)

@@ -62,6 +62,46 @@ struct PhoneCardHeader: View {
     private var chevron: some View { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(StrandPalette.textTertiary) }
 }
 
+/// One thing in one row: what it is, its state in words, and an optional small mark. The card around it is the caller's.
+struct PhoneCompactRow<Mark: View>: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let value: String
+    var valueTint: Color = StrandPalette.textPrimary
+    var detail: String?
+    var opens = true
+    @ViewBuilder var mark: () -> Mark
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if !typeSize.phoneStacks {
+                Image(systemName: symbol).font(.footnote.weight(.semibold)).foregroundStyle(StrandPalette.ink(tint))
+                    .frame(width: 36, height: 36).background(tint.opacity(0.16), in: Circle()).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.caption).foregroundStyle(StrandPalette.textSecondary)
+                Text(value).font(.subheadline.weight(.semibold)).foregroundStyle(valueTint)
+                if let detail { Text(detail).font(.caption).foregroundStyle(StrandPalette.textSecondary) }
+                if typeSize.phoneStacks { mark().padding(.top, 6) }
+            }
+            .multilineTextAlignment(.leading)
+            Spacer(minLength: 4)
+            if !typeSize.phoneStacks { mark() }
+            if opens { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(StrandPalette.textTertiary).accessibilityHidden(true) }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension PhoneCompactRow where Mark == EmptyView {
+    init(symbol: String, tint: Color, title: String, value: String, detail: String? = nil, opens: Bool = true) {
+        self.init(symbol: symbol, tint: tint, title: title, value: value, detail: detail, opens: opens) { EmptyView() }
+    }
+}
+
 /// A score ring; just the empty track when there is no score, so it can't read as a very low one.
 struct PhoneRing<Center: View>: View {
     let fraction: Double?

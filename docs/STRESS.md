@@ -37,11 +37,15 @@ A strap without a step counter is judged by motion alone. Sleep and workouts are
 
 - In the last 20 minutes at least 3 of 4 windows are high and at most one measured one isn't. High here also needs heart rate ≥ 1 and lnRMSSD ≥ 0.5 deviations from the baseline, each in its direction.
 - The newest measured window is one of the high ones and ended at most 20 minutes ago. Old data never alerts.
-- The high windows' median lies at least 0.5 above the median of the same day's earlier windows. That separates an episode from a day that runs high throughout, which gets a line on the card instead. With fewer than 6 earlier windows the two can't be told apart, and nothing is sent.
+- The high windows' median lies at least 0.5 above the median of the same day's earlier windows. That separates an episode from a day that runs high throughout, which the card and its sheet say instead. With fewer than 6 earlier windows the two can't be told apart, and nothing is sent.
 - 2 hours since the last alert, at most 2 a day. The times are stored before the notification is posted, so a relaunch doesn't repeat one.
 - Not from 1 hour before the usual bedtime until 30 minutes after the usual wake time, taken from the last 14 days' main sleeps. With fewer than 5 nights nothing is sent. Fixed clock hours would be wrong for people who sleep at other times.
 
 "Was this right?" after an alert is stored on that iPhone only and changes nothing yet.
+
+## On Today
+
+One row: the level, when it was measured and the last 12 hours in half-hour bars. The sheet behind it has the whole day, the legend and the alert switch. The row grows for one thing at a time: a Breathe button while the newest level is high and at most 20 minutes old, then "Was this right?" after an alert.
 
 ## Timing
 

@@ -90,12 +90,7 @@ struct PhoneAlarmsPage: View {
     @ViewBuilder private var status: some View { if let s = alarms.status { Text(s) } }
 
     private func reach(_ n: AlarmOccurrence) -> AlarmReach {
-        var strap: AlarmReach.Strap = switch alarms.states[n.alarmId] {
-        case .confirmedOnDevice: .stored
-        case .pendingSync: .sending
-        case .failed: .refused
-        default: .notYet
-        }
+        var strap = alarms.strapSide(of: n)
         #if DEBUG
         if PhoneDemo.on, collector.facts.ready { strap = .stored }
         #endif
@@ -103,18 +98,8 @@ struct PhoneAlarmsPage: View {
     }
 
     private func reachLine(_ r: AlarmReach) -> some View {
-        let (symbol, text): (String, String) = switch r {
-        case .strapAndPhone: ("checkmark.circle.fill", "Rings on your strap and this iPhone")
-        case .strapOnly: ("checkmark.circle.fill", "Rings on your strap. This iPhone stays silent: notifications are off")
-        case .phoneOnly(.sending): ("arrow.triangle.2.circlepath", "Sending to your strap… Until then only this iPhone sounds")
-        case .phoneOnly(.refused): ("exclamationmark.circle.fill", "Only this iPhone sounds. The strap didn't take the alarm")
-        case .phoneOnly: ("iphone.radiowaves.left.and.right", "Only this iPhone sounds. The alarm isn't on your strap yet")
-        case .silent: ("exclamationmark.triangle.fill", "Won't ring. It isn't on your strap, and notifications are off")
-        case .notHere: ("exclamationmark.triangle.fill", "Won't ring. Your strap isn't connected to this iPhone")
-        }
-        let good = r == .strapAndPhone || r == .strapOnly, sending = r == .phoneOnly(.sending)
-        return Label { Text(text).foregroundStyle(StrandPalette.textPrimary) } icon: {
-            Image(systemName: symbol).foregroundStyle(good ? StrandPalette.statusPositiveInk : sending ? StrandPalette.accentInk : StrandPalette.statusWarningInk)
+        Label { Text(r.phoneText).foregroundStyle(StrandPalette.textPrimary) } icon: {
+            Image(systemName: r.phoneSymbol).foregroundStyle(r.phoneWarns ? StrandPalette.statusWarningInk : r == .phoneOnly(.sending) ? StrandPalette.accentInk : StrandPalette.statusPositiveInk)
         }
         .font(.subheadline)
     }
@@ -162,6 +147,46 @@ struct PhoneAlarmsPage: View {
         }
         .swipeActions { Button("Delete", role: .destructive) { alarms.delete(a.id) } }
     }
+}
+
+extension AlarmController {
+    /// What the strap says about an alarm, never more than NOOP has read back from it.
+    func strapSide(of n: AlarmOccurrence) -> AlarmReach.Strap {
+        switch states[n.alarmId] {
+        case .confirmedOnDevice: .stored
+        case .pendingSync: .sending
+        case .failed: .refused
+        default: .notYet
+        }
+    }
+}
+
+/// Whether an alarm will really ring, in words: for Alarms and for Today.
+extension AlarmReach {
+    var phoneText: String {
+        switch self {
+        case .strapAndPhone: "Rings on your strap and this iPhone"
+        case .strapOnly: "Rings on your strap. This iPhone stays silent: notifications are off"
+        case .phoneOnly(.sending): "Sending to your strap… Until then only this iPhone sounds"
+        case .phoneOnly(.refused): "Only this iPhone sounds. The strap didn't take the alarm"
+        case .phoneOnly: "Only this iPhone sounds. The alarm isn't on your strap yet"
+        case .silent: "Won't ring. It isn't on your strap, and notifications are off"
+        case .notHere: "Won't ring. Your strap isn't connected to this iPhone"
+        }
+    }
+
+    var phoneSymbol: String {
+        switch self {
+        case .strapAndPhone, .strapOnly: "checkmark.circle.fill"
+        case .phoneOnly(.sending): "arrow.triangle.2.circlepath"
+        case .phoneOnly(.refused): "exclamationmark.circle.fill"
+        case .phoneOnly: "iphone.radiowaves.left.and.right"
+        case .silent, .notHere: "exclamationmark.triangle.fill"
+        }
+    }
+
+    /// Anything less than the strap, except while it is still being sent.
+    var phoneWarns: Bool { self != .strapAndPhone && self != .strapOnly && self != .phoneOnly(.sending) }
 }
 
 /// "Tomorrow, Monday 28 December".
