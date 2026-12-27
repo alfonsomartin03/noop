@@ -110,19 +110,23 @@ public final class MacSyncEndpoint {
     /// Handles one connection until it closes. Never throws: failures end the connection.
     public func serve(_ stream: ByteStream) async {
         let pairingWindow = openWindow
+        // An unreadable list must not tell a paired phone that it is unknown, nor pair it anew: just hang up, it tries again.
+        guard let paired = try? trust.peers().map(\.publicKey) else { stream.close(); return }
         guard let session = try? await withDeadline(handshakeTimeout, expire: { stream.close() }, {
             try await Handshake.respond(on: stream, identity: identity, accept: { key in
-                self.trust.isTrusted(key) || pairingWindow != nil
+                paired.contains(key) || pairingWindow != nil
             })
         }) else { stream.close(); return }
         defer { session.close() }
-        if !trust.isTrusted(session.peerKey) {
+        guard let known = try? trust.trusts(session.peerKey) else { return }
+        if !known {
             guard let w = pairingWindow, w.take(), await pair(session) else { return }
         }
         countSession(1)
         defer { countSession(-1) }
         while let (type, body) = try? await session.receive() {
-            guard trust.isTrusted(session.peerKey) else {   // revoked mid-session
+            guard let still = try? trust.trusts(session.peerKey) else { return }
+            guard still else {   // revoked mid-session
                 try? await session.send(.error, Data("not paired".utf8)); return
             }
             switch type {

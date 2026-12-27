@@ -9,10 +9,11 @@ enum CompanionMode {
     static let key = "noop.companionMode"
     static var isOn: Bool {
         #if os(macOS)
-        UserDefaults.standard.bool(forKey: key)
+        stored()
         #else
         false
         #endif
     }
-    static func set(_ on: Bool) { UserDefaults.standard.set(on, forKey: key) }
+    static func stored(_ d: UserDefaults = LaunchMode.syncSettings) -> Bool { d.bool(forKey: key) }
+    static func set(_ on: Bool, _ d: UserDefaults = LaunchMode.syncSettings) { d.set(on, forKey: key) }
 }

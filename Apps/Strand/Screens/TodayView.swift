@@ -353,15 +353,19 @@ struct ConnectionStrip: View {
                 Image(systemName: "antenna.radiowaves.left.and.right.slash")
                     .font(.system(size: 16, weight: .semibold)).foregroundStyle(StrandPalette.textSecondary)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.sync.companionMode ? "Your iPhone collects from the strap" : "WHOOP not connected")
+                    Text(model.sync.companionMode ? "Your iPhone collects from the strap"
+                         : model.sync.phoneHoldsStrap ? "Your iPhone is using the strap" : "WHOOP not connected")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(StrandPalette.textPrimary)
                     Text(model.sync.companionMode ? "Companion mode: this Mac keeps everything the iPhone sends and calculates the same scores."
-                                                  : "Keep your strap nearby and connect to see live heart rate.")
+                         : model.sync.phoneHoldsStrap ? "Turn on companion mode so this Mac leaves the strap and the alarms to it."
+                                                      : "Keep your strap nearby and connect to see live heart rate.")
                         .font(.system(size: 12)).foregroundStyle(StrandPalette.textSecondary)
                 }
                 Spacer()
-                if !model.sync.companionMode {
+                if !model.sync.companionMode, model.sync.phoneHoldsStrap {
+                    Button("Turn on") { model.sync.setCompanionMode(true) }.buttonStyle(.strandPrimary)
+                } else if !model.sync.companionMode {
                     Button("Connect") { model.scan() }.buttonStyle(.strandPrimary)
                 }
             }

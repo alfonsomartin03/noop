@@ -44,7 +44,7 @@ xcodebuild -project Strand.xcodeproj -scheme Strand \
   -destination 'platform=macOS' -derivedDataPath /tmp/noop-derived test
 ```
 
-The generated test action sets `NOOP_TEST_HOST=1`; `AppEntry` uses a bare process so tests do not start normal BLE collection or open the live store. Do not remove that isolation. Without a development team, `CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO` runs the hosted tests ad-hoc signed.
+The generated test action sets `NOOP_TEST_HOST=1`; `AppEntry` uses a bare process so tests do not start normal BLE collection or open the live store. Do not remove that isolation. It builds the `Debug-Test` configuration, whose bundle ID `com.noopapp.noop.tests` gives the tests their own settings and container instead of the installed app's. The Keychain isn't separated by bundle ID: tests use an in-memory `TrustStore` or a service name of their own. Without a development team, `CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO` runs the hosted tests ad-hoc signed.
 
 `StrandDesign` snapshot tests render PNGs for visual review when `STRAND_SNAPSHOT_DIR` is set (otherwise they skip):
 
@@ -79,7 +79,7 @@ NOOP_FIXTURE_STORE=/tmp/noop-copy.sqlite /tmp/noop-derived/Build/Products/Releas
 
 Fixture launches need a diagnostic build: Debug, or Release with `NOOP_DIAGNOSTICS` as above (a plain Release build ignores `NOOP_FIXTURE_STORE`).
 
-With `NOOP_FIXTURE_STORE` set, `StorePaths` returns that file, no CoreBluetooth manager is created (nothing scans, connects or sends a command), and the app prints `[perf] launch-to-content` and `[perf] repository refresh` timings to stderr. Fixture-only arguments: `-noop.fixture.tab trends|settings` opens on a destination; `-noop.fixture.live YES` opens the live-strap sheet; `-noop.fixture.battery cycle` plays synthetic idle → charging → full → disconnected battery states (8 s each) through the real battery surfaces, and `-noop.fixture.battery charging` holds a charging reading. The copy is opened read-write and can be migrated or re-scored; discard it afterwards. An unsigned build is not sandboxed, so it keeps its preferences in `~/Library/Preferences/com.noopapp.noop.plist`, apart from the sandboxed app's container.
+With `NOOP_FIXTURE_STORE` set, `StorePaths` returns that file, no CoreBluetooth manager is created (nothing scans, connects or sends a command), and the app prints `[perf] launch-to-content` and `[perf] repository refresh` timings to stderr. Fixture-only arguments: `-noop.fixture.tab trends|settings` opens on a destination; `-noop.fixture.live YES` opens the live-strap sheet; `-noop.fixture.battery cycle` plays synthetic idle → charging → full → disconnected battery states (8 s each) through the real battery surfaces, and `-noop.fixture.battery charging` holds a charging reading. The copy is opened read-write and can be migrated or re-scored; discard it afterwards. Companion mode and iPhone sync start with empty settings of their own (add `-noop.companionMode YES` to see companion mode); other preferences, such as profile and alarms, are still those of a signed app with the same bundle ID. An unsigned build is not sandboxed, so it keeps its preferences in `~/Library/Preferences/com.noopapp.noop.plist`, apart from the sandboxed app's container.
 
 ## Release build
 
@@ -100,7 +100,7 @@ Tools/release/make_dmg.sh /tmp/noop-release/Build/Products/Release/NOOP.app <ver
 
 The disk image holds `NOOP.app` and an Applications shortcut: users open it and drag NOOP onto Applications.
 
-Published builds are ad-hoc signed: an Apple Development signature would put the developer's Apple ID email in the app. After an update macOS may therefore ask again for Bluetooth, app data or keychain access, and Gatekeeper may require approval in System Settings ▸ Privacy & Security. GitHub distributes the Mac DMG. The companion iPhone target builds from the same source and uses Xcode for development installation. The 1.0 maintenance branch is `release/1.0`.
+Published builds are ad-hoc signed: an Apple Development signature would put the developer's Apple ID email in the app. After an update macOS may therefore ask again for Bluetooth, app data or keychain access (until it is allowed, Settings ▸ Sync & data says the paired iPhones can't be read; the pairings are kept), and Gatekeeper may require approval in System Settings ▸ Privacy & Security. GitHub distributes the Mac DMG. The companion iPhone target builds from the same source and uses Xcode for development installation. The 1.0 maintenance branch is `release/1.0`.
 
 ## Diagnostic tools
 
