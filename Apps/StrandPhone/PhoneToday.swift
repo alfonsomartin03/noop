@@ -16,6 +16,8 @@ struct PhoneTodayPage: View {
     @State private var order: TodayOrder.Arrangement?
     @State private var hold = PhoneScrollHold()
     @State private var notSaved = false
+    /// The workout being named: stays the same while the sheet is open, whatever the card asks about next.
+    @State private var naming: PhoneWorkoutPick?
 
     var body: some View {
         let index = board.index, day = nav.active(index), f = nav.facts.facts(day, board, profile)
@@ -35,6 +37,7 @@ struct PhoneTodayPage: View {
         .holdsOrder(hold)
         .background(PhoneBackdrop(tint: f.values["recovery"].map { StrandPalette.recoveryColor($0) } ?? StrandPalette.accent))
         .modifier(PhonePullToSync())
+        .sheet(item: $naming) { PhoneWorkoutPage(workout: $0.workout, facts: nav.facts.facts($0.day, board, profile)) }
         .alert("Activity type not saved", isPresented: $notSaved) {} message: { Text("NOOP couldn't write to this iPhone's storage. Try again.") }
     }
 
@@ -66,9 +69,9 @@ struct PhoneTodayPage: View {
             else if board.loaded { PhoneNoScore(day: f.day, hasAny: !board.index.isEmpty) }
         case .alarm: PhoneTonightCard(morning: order.moment == .morning && order.alarmLeads, night: order.moment == .night)
         case .sleep: PhoneNightLine(facts: nav.facts.facts(PhoneDays.today, board, profile))
-        case .workout: if let untyped { PhoneWorkoutPrompt(untyped: untyped, notSaved: $notSaved) }
+        case .workout: if let untyped { PhoneWorkoutPrompt(untyped: untyped, notSaved: $notSaved) { naming = .init(day: untyped.day, workout: untyped.workout) } }
         case .health: PhoneHealthCard(monitor: f.monitor)
-        case .stress: PhoneStressCard(day: f.day)
+        case .stress: PhoneStressCard(day: nav.stressDay(f.day))
         case .heartRate: PhoneHeartRateCard(facts: f, links: (strain: { nav.open(.strain) }, live: { nav.sheet = .live }))
         case .activity: PhoneWorkoutList(facts: f, title: f.day == PhoneDays.today ? "Today's workouts" : "Workouts")
         case .sync: PhoneSyncStatus()
@@ -566,11 +569,9 @@ private struct PhoneWorkoutPrompt: View {
     let untyped: PhoneUntypedWorkout
     /// Lives on the page: this card is gone by the time saving can fail.
     @Binding var notSaved: Bool
-    @EnvironmentObject private var nav: PhoneNav
+    let more: () -> Void
     @EnvironmentObject private var board: PhoneScoreboard
-    @EnvironmentObject private var profile: ProfileStore
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var more = false
 
     var body: some View {
         let w = untyped.workout
@@ -588,11 +589,10 @@ private struct PhoneWorkoutPrompt: View {
                         Task { notSaved = !(await board.setActivity(t, for: w, day: untyped.day)) }
                     }
                 }
-                choice("More", "ellipsis") { more = true }
+                choice("More", "ellipsis", more)
             }
         }
         .phoneCard()
-        .sheet(isPresented: $more) { PhoneWorkoutPage(workout: w, facts: nav.facts.facts(untyped.day, board, profile)) }
     }
 
     private func choice(_ name: String, _ symbol: String, _ pick: @escaping () -> Void) -> some View {

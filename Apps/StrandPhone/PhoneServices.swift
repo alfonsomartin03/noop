@@ -97,7 +97,8 @@ final class PhoneServices: NSObject, UIApplicationDelegate, ObservableObject {
             self.attachAlarms()
             self.alarms.dutyChanged()
             self.refreshBackupNotices()
-            if on { if !PhoneSetup.isRunning { BatteryMonitor.requestAuthorization() }; self.sync.autoSync(.changed) }   // the Mac's alarms move here now
+            if on, !PhoneSetup.isRunning { BatteryMonitor.requestAuthorization() }
+            self.sync.autoSync(.changed)   // the Mac's alarms move here now, or the Mac learns that the strap is free
         }.store(in: &cancellables)
         sync.shareAlarms = { [weak self] client, store, mac in try await self?.shareAlarms(client, store, mac) }
         attachAlarms()
@@ -239,7 +240,8 @@ final class PhoneServices: NSObject, UIApplicationDelegate, ObservableObject {
         // A day of overlap: rows already there are ignored.
         let rows = try await store.alarmEvents(since: d.double(forKey: Self.historyKey) - 86_400, limit: 1000).map { $0.forSharing() }
         func send(_ adopted: Bool, _ history: [AlarmEventRow]) async throws -> AlarmShareReply {
-            try await client.shareAlarms(AlarmShare(adopted: adopted, alarms: alarms.alarms, ownsStrapSlot: alarms.ownsStrapSlot, history: history))
+            try await client.shareAlarms(AlarmShare(adopted: adopted, alarms: alarms.alarms, ownsStrapSlot: alarms.ownsStrapSlot, history: history,
+                                                      collecting: collector.active))
         }
         let reply = try await send(collector.active && from.contains(id), rows)
         d.set(started, forKey: Self.historyKey)

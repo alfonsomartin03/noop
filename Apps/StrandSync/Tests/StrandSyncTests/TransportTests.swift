@@ -680,6 +680,12 @@ final class TransportTests: XCTestCase {
         XCTAssertEqual(rows.count, 1, "history sent twice is stored once")
     }
 
+    func testAnOlderPhoneDoesNotSayWhetherItCollects() throws {
+        XCTAssertNil(try JSONDecoder().decode(AlarmShare.self, from: Data(#"{"adopted":true,"alarms":[],"ownsStrapSlot":false,"history":[]}"#.utf8)).collecting)
+        let new = AlarmShare(adopted: false, alarms: [], ownsStrapSlot: false, history: [], collecting: true)
+        XCTAssertEqual(try JSONDecoder().decode(AlarmShare.self, from: JSONEncoder().encode(new)), new)
+    }
+
     func testAnUnpairedPhoneCannotShareAlarms() async throws {
         let mac = makeMac(), phone = makePhone(mac)
         var asked = 0

@@ -461,7 +461,7 @@ struct PhoneStressSheet: View {
     @State private var breathing = false
 
     var body: some View {
-        let label = nav.active(board.index), d = stress.days[label], s = StressSummary(label, d)
+        let label = nav.stressDay(nav.active(board.index)), d = stress.days[label], s = StressSummary(label, d)
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {

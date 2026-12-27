@@ -15,8 +15,11 @@ public struct AlarmShare: Codable, Equatable, Sendable {
     public let ownsStrapSlot: Bool
     /// Alarm history the Mac may not have yet; every row carries a dedupe key, so repeats are ignored.
     public let history: [AlarmEventRow]
-    public init(adopted: Bool, alarms: [AlarmSpec], ownsStrapSlot: Bool, history: [AlarmEventRow]) {
-        self.adopted = adopted; self.alarms = alarms; self.ownsStrapSlot = ownsStrapSlot; self.history = history
+    /// The phone collects from the strap. Not the same as `adopted`, which is also false while the Mac runs its own alarms.
+    /// nil from an older phone.
+    public let collecting: Bool?
+    public init(adopted: Bool, alarms: [AlarmSpec], ownsStrapSlot: Bool, history: [AlarmEventRow], collecting: Bool? = nil) {
+        self.adopted = adopted; self.alarms = alarms; self.ownsStrapSlot = ownsStrapSlot; self.history = history; self.collecting = collecting
     }
 }
 

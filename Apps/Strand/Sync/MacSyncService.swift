@@ -134,7 +134,11 @@ final class MacSyncService: ObservableObject {
             } ?? RawHistoryArchive.standard()
             // Without its pairing keys this Mac could only turn paired phones away.
             try readPhones()
-            let ingestor = MacArchiveIngestor(store: store) { lines, _ in try archive.appendLines(lines) }
+            var ingestor = MacArchiveIngestor(store: store) { lines, _ in try archive.appendLines(lines) }
+            ingestor.onArchived = { [weak self] batch in
+                guard let newest = batch.streams.hr.map(\.ts).max() else { return }
+                Task { @MainActor in self?.noteUpload(newest: newest) }
+            }
             let ep = MacSyncEndpoint(identity: try trust.identity(), trust: trust, ingestor: ingestor,
                                      macName: Host.current().localizedName ?? "Mac") { [weak self] code in
                 await self?.askUser(code) ?? false
@@ -142,7 +146,7 @@ final class MacSyncService: ObservableObject {
             ep.hostName = Self.localHostName
             ep.addresses = { Self.localAddresses().filter(MacHosts.isPrivateIPv4) }
             ep.onUpload = { [weak self] _ in
-                Task { @MainActor in self?.lastUpload = Date(); self?.onDataReceived(); await self?.readNewest(store); self?.noteUpload() }
+                Task { @MainActor in self?.lastUpload = Date(); self?.onDataReceived(); await self?.readNewest(store) }
             }
             await readNewest(store)
             ep.onProfile = { [weak self] theirs in
@@ -258,12 +262,15 @@ final class MacSyncService: ObservableObject {
         phoneHoldsStrap = false
     }
 
-    /// The phone runs the alarms it took over only while it holds the strap link.
-    func note(_ share: AlarmShare) { if share.adopted, !companionMode, !strapConnected() { phoneHoldsStrap = true } }
+    /// The phone says whether it collects. An older one doesn't: it runs the alarms it took over only while it does.
+    func note(_ share: AlarmShare) {
+        if share.collecting == false { phoneHoldsStrap = false }
+        else if share.collecting ?? share.adopted, !companionMode, !strapConnected() { phoneHoldsStrap = true }
+    }
 
-    /// The phone just sent readings from the last half hour, and this Mac isn't on the strap.
-    func noteUpload(now: Date = Date()) {
-        guard !companionMode, !strapConnected(), let newestReading, now.timeIntervalSince(newestReading) < 1800 else { return }
+    /// The phone sent readings of its own from the last half hour, and this Mac isn't on the strap.
+    func noteUpload(newest: Int, now: Date = Date()) {
+        guard !companionMode, !strapConnected(), now.timeIntervalSince1970 - Double(newest) < 1800 else { return }
         phoneHoldsStrap = true
     }
 

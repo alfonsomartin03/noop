@@ -64,6 +64,8 @@ struct PhoneStrapStatus: View {
 
     var body: some View {
         let f = collector.facts, s = f.situation(bluetoothOn: bluetooth.on)
+        // Asked only when allowed already, so this never brings up the permission question.
+        let asks = !f.connected && f.active && CBCentralManager.authorization == .allowedAlways
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -80,10 +82,7 @@ struct PhoneStrapStatus: View {
             action(s)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: f.connected) {
-            // Asked only when allowed already, so this never brings up the permission question.
-            if !f.connected, f.active, CBCentralManager.authorization == .allowedAlways { bluetooth.check() }
-        }
+        .task(id: asks) { if asks { bluetooth.check() } }
     }
 
     @ViewBuilder private func action(_ s: StrapSituation) -> some View {

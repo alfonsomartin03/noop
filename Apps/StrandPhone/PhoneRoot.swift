@@ -65,6 +65,9 @@ final class PhoneNav: ObservableObject {
     /// The shown day stands for now: today, or the newest day while none was picked.
     func isNow(_ shown: String) -> Bool { day == nil || shown == PhoneDays.today }
 
+    /// Body stress is measured before a new day has scores: while the page stands for now, it is today's.
+    func stressDay(_ shown: String) -> String { isNow(shown) ? PhoneDays.today : shown }
+
     /// Any day up to today; today itself goes back to following the newest score.
     func pick(_ d: String) { day = d >= PhoneDays.today ? PhoneDays.today : d }
 

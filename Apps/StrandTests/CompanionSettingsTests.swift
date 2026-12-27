@@ -96,25 +96,26 @@ final class CompanionSettingsTests: XCTestCase {
         let mac = launch(FakeTrust([phone]), store: nil)
         var onStrap = false
         mac.strapConnected = { onStrap }
-        func share(_ adopted: Bool) { mac.note(AlarmShare(adopted: adopted, alarms: [], ownsStrapSlot: false, history: [])) }
+        func share(_ adopted: Bool, collecting: Bool? = nil) {
+            mac.note(AlarmShare(adopted: adopted, alarms: [], ownsStrapSlot: false, history: [], collecting: collecting))
+        }
         share(false); XCTAssertFalse(mac.phoneHoldsStrap)
         onStrap = true; share(true); XCTAssertFalse(mac.phoneHoldsStrap, "this Mac has the strap")
         onStrap = false; share(true); XCTAssertTrue(mac.phoneHoldsStrap)
         XCTAssertFalse(mac.companionMode, "the user decides")
         mac.strapReached(); XCTAssertFalse(mac.phoneHoldsStrap)
+        share(false, collecting: true); XCTAssertTrue(mac.phoneHoldsStrap, "collects, though this Mac kept its alarms")
+        share(false); XCTAssertTrue(mac.phoneHoldsStrap, "an older phone doesn't say")
+        share(false, collecting: false); XCTAssertFalse(mac.phoneHoldsStrap, "the phone let go of the strap")
         share(true); mac.setCompanionMode(true)
         XCTAssertFalse(mac.phoneHoldsStrap)
         share(true); XCTAssertFalse(mac.phoneHoldsStrap, "nothing left to offer")
     }
 
-    func testOnlyRecentUploadsMeanThePhoneIsOnTheStrap() async throws {
-        let store = try await WhoopStore.inMemory(), ts = 1_800_000_000
-        try await store.insert(.init(hr: [.init(ts: ts, bpm: 60)]), deviceId: "my-whoop")
-        let mac = launch(FakeTrust([phone]), store: store)
-        await mac.setReceiving(true)
-        mac.noteUpload(now: Date(timeIntervalSince1970: Double(ts) + 7200)); XCTAssertFalse(mac.phoneHoldsStrap, "old data")
-        mac.noteUpload(now: Date(timeIntervalSince1970: Double(ts) + 60)); XCTAssertTrue(mac.phoneHoldsStrap)
-        await mac.setReceiving(false)
+    func testOnlyRecentReadingsOfItsOwnMeanThePhoneIsOnTheStrap() {
+        let mac = launch(FakeTrust([phone]), store: nil), ts = 1_800_000_000
+        mac.noteUpload(newest: ts, now: Date(timeIntervalSince1970: Double(ts) + 7200)); XCTAssertFalse(mac.phoneHoldsStrap, "old data")
+        mac.noteUpload(newest: ts, now: Date(timeIntervalSince1970: Double(ts) + 60)); XCTAssertTrue(mac.phoneHoldsStrap)
     }
 }
 
