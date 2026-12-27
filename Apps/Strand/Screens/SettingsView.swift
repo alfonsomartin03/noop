@@ -440,7 +440,7 @@ private struct IPhoneSyncSection: View {
     private var detail: String {
         guard sync.receiving, let port = sync.port else { return sync.status }
         let where_ = addresses.isEmpty ? "this Mac" : addresses.joined(separator: " or ")
-        var s = "On the iPhone, enter \(where_), port \(port)."
+        var s = "Your iPhone finds this Mac by itself. If it can't, enter \(where_), port \(port), on the iPhone."
         if let last = sync.lastUpload { s += " Last upload \(last.formatted(date: .omitted, time: .shortened))." }
         return s
     }

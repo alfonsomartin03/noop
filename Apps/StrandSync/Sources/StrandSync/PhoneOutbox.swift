@@ -5,6 +5,16 @@ import WhoopStore
 public protocol SyncTransport {
     /// Sends one sealed envelope and returns the Mac's encoded `SyncReceipt`. Throws if no reply arrived.
     func send(_ envelope: Data) async throws -> Data
+    /// The same, reporting how much of the envelope (0…1) has gone out.
+    func send(_ envelope: Data, progress: @escaping (Double) -> Void) async throws -> Data
+}
+
+public extension SyncTransport {
+    func send(_ envelope: Data, progress: @escaping (Double) -> Void) async throws -> Data {
+        let reply = try await send(envelope)
+        progress(1)
+        return reply
+    }
 }
 
 /// Phone side of one sync pass (#77): resend pending batches oldest first, then cut new ones, and keep a batch pending
@@ -65,8 +75,12 @@ public struct PhoneOutbox {
     }
 
     /// One pass: pending batches first (in order), then new batches until nothing is left or a send fails.
-    public func sync(over transport: SyncTransport, now: Date = Date()) async throws -> PassResult {
+    /// `progress` gets the share (0…1) of what waited at the start that has gone out; 1 once everything is confirmed.
+    public func sync(over transport: SyncTransport, now: Date = Date(),
+                     progress: @escaping (Double) -> Void = { _ in }) async throws -> PassResult {
         var result = PassResult()
+        let total = Double(max(1, try await store.outboxPending().rows))
+        var done = 0.0
         var queue = try await store.pendingOutboxBatches().map(\.sequence)
         while true {
             if queue.isEmpty {
@@ -76,8 +90,12 @@ public struct PhoneOutbox {
             }
             let seq = queue.removeFirst()
             let env = try await envelope(sequence: seq)
+            let before = done, rows = Double(env.batch.recordCount)
             let reply: Data
-            do { reply = try await transport.send(try env.encoded()) } catch {
+            do {
+                // Just under 1 until the Mac has confirmed it all.
+                reply = try await transport.send(try env.encoded()) { progress(min(0.99, (before + $0 * rows) / total)) }
+            } catch {
                 result.stoppedAt = seq
                 result.stopReason = ChannelError.describe(error)
                 break
@@ -98,7 +116,9 @@ public struct PhoneOutbox {
             case .recorded: break
             }
             result.confirmed.append(seq)
+            done += rows
         }
+        if result.stoppedAt == nil { progress(1) }
         return result
     }
 

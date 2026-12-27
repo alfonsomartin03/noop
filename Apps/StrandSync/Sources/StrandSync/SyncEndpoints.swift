@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import WhoopStore
 
 /// "Send me the daily summaries that changed after revision `since`", with the archive the phone's cache came from.
@@ -6,11 +7,19 @@ import WhoopStore
 /// archive is missing or different (restored, replaced, a fresh copy), the Mac answers from 0 with `reset`.
 /// `zones` is the phone's own time-zone log (it travels with the wearer; the Mac may not). Optional both ways: an older
 /// Mac ignores it and an older phone leaves it out.
-struct SummaryRequest: Codable { let since: Int64; let archiveId: String?; let generation: Int?; var zones: [ZoneSighting]? = nil }
-/// `hostName` is the Mac's current `.local` name, for when its address changes. Optional: an older Mac leaves it out.
+struct SummaryRequest: Codable { let since: Int64; let archiveId: String?; let generation: Int?; var zones: [ZoneSighting]? = nil
+    /// The phone's sync log since the Mac last confirmed it. Optional like `zones`.
+    var log: [SyncLogEntry]? = nil }
+/// `hostName` and `addresses` say where the Mac is now, for the next time it can't be discovered. Optional: an older Mac
+/// leaves them out.
 struct SummaryPage: Codable {
     let archiveId: String; let generation: Int; let reset: Bool; let summaries: [DailySummary]
     var hostName: String? = nil
+    var addresses: [String]? = nil
+    /// The Mac has data it has not scored yet: ask again soon. An older Mac leaves it out.
+    var scoring: Bool? = nil
+    /// The phone's log is saved up to this entry.
+    var logThrough: Int? = nil
 }
 
 /// The phone's clock moved to zone `id` (IANA name) at `since` (Unix seconds).
@@ -44,7 +53,30 @@ public final class MacSyncEndpoint {
     public var onAlarms: ((AlarmShare) async throws -> AlarmShareReply)?
     /// This Mac's `.local` name, sent with the scores so the phone still finds it at a new address.
     public var hostName: (() -> String?)?
+    /// This Mac's current addresses, sent with its name.
+    public var addresses: (() -> [String])?
+    /// Saves a phone's sync log. When it throws, the phone keeps the entries and sends them again.
+    public var onLog: (([SyncLogEntry]) throws -> Void)?
+    /// A phone asked for scores while uploads still wait to be scored. The app scores them, then calls `markScored`.
+    /// When nil, scores are always reported as ready.
+    public var onScoresWanted: (() -> Void)?
+    /// Called after `sessionCount` changed. Calls can overlap, so read the count then.
+    public var onSessions: (() -> Void)?
+    private var uploads = 0, scored = 0, sessions = 0
     private let lock = NSLock()
+
+    /// Batches archived so far. Read it before scoring and pass it to `markScored` afterwards.
+    public var uploadCount: Int { lock.lock(); defer { lock.unlock() }; return uploads }
+    public func markScored(through count: Int) { lock.lock(); scored = max(scored, count); lock.unlock() }
+    public var scoresPending: Bool { lock.lock(); defer { lock.unlock() }; return scored < uploads }
+
+    private func noteUpload() { lock.lock(); uploads += 1; lock.unlock() }
+    private func countSession(_ change: Int) {
+        lock.lock(); sessions += change; lock.unlock()
+        onSessions?()
+    }
+    /// Paired phones connected now.
+    public var sessionCount: Int { lock.lock(); defer { lock.unlock() }; return sessions }
 
     public static let pageSize = 400
     /// How long a connection may take to finish its handshake (tests shorten it).
@@ -82,6 +114,8 @@ public final class MacSyncEndpoint {
         if !trust.isTrusted(session.peerKey) {
             guard let w = pairingWindow, w.take(), await pair(session) else { return }
         }
+        countSession(1)
+        defer { countSession(-1) }
         while let (type, body) = try? await session.receive() {
             guard trust.isTrusted(session.peerKey) else {   // revoked mid-session
                 try? await session.send(.error, Data("not paired".utf8)); return
@@ -90,6 +124,7 @@ public final class MacSyncEndpoint {
             case .upload:
                 do {
                     let receipt = try await ingestor.ingest(body)
+                    if receipt.newlyArchived { noteUpload() }   // before the reply: the phone may ask for scores at once
                     try await session.send(.upload, try JSONEncoder().encode(receipt))
                     if receipt.newlyArchived { onUpload?(receipt) }
                 } catch {
@@ -99,13 +134,19 @@ public final class MacSyncEndpoint {
                 do {
                     let req = try JSONDecoder().decode(SummaryRequest.self, from: body)
                     if let zones = req.zones, !zones.isEmpty { onZones?(zones, session.peerKey) }
+                    var logThrough: Int?
+                    if let log = req.log, let last = log.last, let onLog, (try? onLog(log)) != nil { logThrough = last.id }
+                    // Read before the page: "ready" must mean that this page has them.
+                    let scoring = onScoresWanted != nil && scoresPending
+                    if scoring { onScoresWanted?() }
                     let id = try await ingestor.store.syncArchiveIdentity()
                     let reset = req.archiveId != id.archiveId || req.generation != id.generation
                     let page = try await ingestor.store.dailySummaries(deviceId: summaryDeviceId,
                                                                        since: reset ? 0 : req.since, limit: Self.pageSize)
                     try await session.send(.summaries, try JSONEncoder().encode(
                         SummaryPage(archiveId: id.archiveId, generation: id.generation, reset: reset, summaries: page,
-                                    hostName: hostName?())))
+                                    hostName: hostName?(), addresses: addresses?(), scoring: scoring,
+                                    logThrough: logThrough)))
                 } catch {
                     try? await session.send(.error, Data("summaries unavailable: \(error)".utf8))
                 }
@@ -156,21 +197,38 @@ public final class PhoneSyncClient: SyncTransport {
     public private(set) var reachedHost: String?
     /// The `.local` name the Mac last sent.
     public private(set) var macHostName: String?
+    /// The addresses the Mac last sent.
+    public private(set) var macAddresses: [String]?
+    /// Asks the network for Macs that answer as NOOP; tried before `routes`.
+    private let discover: (() async throws -> [() async throws -> ByteStream])?
     let handshakeTimeout: TimeInterval
     /// How long one upload or summary request may take, reply included.
     let requestTimeout: TimeInterval
-    private var session: SecureSession?
+    /// The Mac's last answer said more scores are on their way.
+    public private(set) var scoresPending = false
+    /// Goes to the Mac with the next score request, and records how each connection went.
+    public var log: SyncLog?
+    private let lock = NSLock()
+    private var _session: SecureSession?, cancelled = false
+    private var session: SecureSession? {
+        get { lock.lock(); defer { lock.unlock() }; return _session }
+        set { lock.lock(); _session = newValue; lock.unlock() }
+    }
+    private var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
 
     public init(identity: DeviceIdentity, trust: TrustStore, handshakeTimeout: TimeInterval = 15,
                 requestTimeout: TimeInterval = 120, connect: @escaping () async throws -> ByteStream) {
-        self.identity = identity; self.trust = trust; routes = [(nil, connect)]
+        self.identity = identity; self.trust = trust; routes = [(nil, connect)]; discover = nil
         self.handshakeTimeout = handshakeTimeout; self.requestTimeout = requestTimeout
     }
 
-    /// Tries `hosts` in order until one proves to be the paired Mac. Pairing only ever uses the first.
+    /// Tries the Macs `discover` finds, then `hosts` in order, until one proves to be the paired Mac. Pairing uses the first
+    /// host, or the first Mac found when there is none; both users compare the code either way.
     public init(identity: DeviceIdentity, trust: TrustStore, hosts: [String], handshakeTimeout: TimeInterval = 15,
-                requestTimeout: TimeInterval = 120, dial: @escaping (String) async throws -> ByteStream) {
+                requestTimeout: TimeInterval = 120, discover: (() async throws -> [() async throws -> ByteStream])? = nil,
+                dial: @escaping (String) async throws -> ByteStream) {
         self.identity = identity; self.trust = trust; routes = hosts.map { h in (h, { try await dial(h) }) }
+        self.discover = discover
         self.handshakeTimeout = handshakeTimeout; self.requestTimeout = requestTimeout
     }
 
@@ -186,8 +244,10 @@ public final class PhoneSyncClient: SyncTransport {
     /// Pairs with the Mac at the other end of `connect`. `confirm` shows the code on the phone and returns the user's
     /// answer; the Mac's user must confirm the same code. Returns the pinned Mac.
     public func pair(phoneName: String, confirm: (String) async -> Bool) async throws -> TrustedPeer {
-        guard let first = routes.first else { throw ChannelError.closed }
-        let s = try await open(first.connect, accept: { _ in true })
+        var first = routes.first?.connect
+        if first == nil { first = try await discover?().first }
+        guard let first else { throw ChannelError.macNotFound }
+        let s = try await open(first, accept: { _ in true })
         defer { s.close() }
         guard await confirm(s.pairingCode) else { throw ChannelError.pairingRefused }
         try await s.send(.pairConfirm, Data(phoneName.utf8))
@@ -201,22 +261,32 @@ public final class PhoneSyncClient: SyncTransport {
     }
 
     public func send(_ envelope: Data) async throws -> Data { try await request(.upload, envelope) }
+    public func send(_ envelope: Data, progress: @escaping (Double) -> Void) async throws -> Data {
+        try await request(.upload, envelope, sent: progress)
+    }
 
     /// Asks the Mac for every daily summary newer than what `store` has cached and caches it. Returns days changed.
     /// The Mac scores on its own schedule; a day uploaded just now may appear on a later call. `zones` is this phone's
     /// time-zone log, so the Mac files the days on the wearer's clock.
     @discardableResult
-    public func refreshScores(into store: WhoopStore, zones: [ZoneSighting] = []) async throws -> Int {
+    public func refreshScores(into store: WhoopStore, zones: [ZoneSighting] = [],
+                              progress: ((Double) -> Void)? = nil) async throws -> Int {
         var changed = 0
         var toSend = zones.isEmpty ? nil : zones
         while true {
             let source = try await store.scoreCacheArchive()
             let since = try await store.cachedSummaryRevision()
+            let entries = log?.waiting ?? []
             let data = try await request(.summaries, try JSONEncoder().encode(
-                SummaryRequest(since: since, archiveId: source?.archiveId, generation: source?.generation, zones: toSend)))
+                SummaryRequest(since: since, archiveId: source?.archiveId, generation: source?.generation, zones: toSend,
+                               log: entries.isEmpty ? nil : entries)),
+                received: progress)
             toSend = nil
             let page = try JSONDecoder().decode(SummaryPage.self, from: data)
+            scoresPending = page.scoring ?? false
+            if let id = page.logThrough, entries.contains(where: { $0.id == id }) { log?.delivered(through: id) }
             if let name = page.hostName.flatMap(MacHosts.valid) { macHostName = name }
+            if let a = page.addresses { macAddresses = Array(a.filter(MacHosts.isPrivateIPv4).prefix(4)) }
             if page.reset {
                 try await store.resetScoreCache(archive: SyncArchiveRef(archiveId: page.archiveId, generation: page.generation))
             }
@@ -231,37 +301,78 @@ public final class PhoneSyncClient: SyncTransport {
         return try JSONDecoder().decode(AlarmShareReply.self, from: data)
     }
 
-    private func request(_ type: RecordType, _ body: Data) async throws -> Data {
+    /// Every request can be repeated safely (the Mac recognizes a batch it has), so when a session that worked before turns
+    /// out to be dead (Wi-Fi changed, a device slept), it goes out once more over a new one.
+    private func request(_ type: RecordType, _ body: Data, sent: ((Double) -> Void)? = nil,
+                         received: ((Double) -> Void)? = nil) async throws -> Data {
+        let reused = session != nil
+        do { return try await attempt(type, body, sent, received) } catch {
+            guard reused, !isCancelled, Self.isLostConnection(error) else { throw error }
+            log?.add("connection lost (\(ChannelError.describe(error))); connecting again")
+            return try await attempt(type, body, sent, received)
+        }
+    }
+
+    private static func isLostConnection(_ e: Error) -> Bool { e is NWError || e as? ChannelError == .closed }
+
+    private func attempt(_ type: RecordType, _ body: Data, _ sent: ((Double) -> Void)?,
+                         _ received: ((Double) -> Void)?) async throws -> Data {
         do {
             let s = try await currentSession()
             let (reply, data) = try await withDeadline(requestTimeout, expire: { s.close() }) {
-                try await s.send(type, body)
-                return try await s.receive()
+                try await s.send(type, body, progress: sent)
+                return try await s.receive(progress: received)
             }
             guard reply == type else { throw ChannelError.authenticationFailed }
             return data
+        } catch let error as ChannelError {
+            // "No" is an answer: the connection is fine for the next request.
+            if case .remote = error { throw error }
+            session?.close(); session = nil
+            throw error
         } catch {
             session?.close(); session = nil
             throw error
         }
     }
 
+    /// False after a request that got no answer from the Mac.
+    public var isConnected: Bool { session != nil }
+
     public func disconnect() { session?.close(); session = nil }
 
+    /// Ends whatever is under way, from any thread. This client can't be used again.
+    public func cancel() {
+        lock.lock(); cancelled = true; let s = _session; _session = nil; lock.unlock()
+        s?.close()
+    }
+
     private func currentSession() async throws -> SecureSession {
+        guard !isCancelled else { throw ChannelError.closed }
         if let session { return session }
-        var failures: [Error] = []
-        for route in routes {
+        var failures: [Error] = [], found: [(host: String?, connect: () async throws -> ByteStream)] = []
+        do { found = try await discover?().map { (nil, $0) } ?? [] } catch {
+            failures.append(error)
+            log?.add("search failed: \(ChannelError.describe(error))")
+        }
+        for route in found + routes {
+            guard !isCancelled else { throw ChannelError.closed }
             do {
                 let s = try await open(route.connect, accept: { self.trust.isTrusted($0) })
-                session = s; reachedHost = route.host
+                guard !isCancelled else { s.close(); throw ChannelError.closed }
+                log?.add("connected via \(route.host ?? "search")")
+                session = s; if let h = route.host { reachedHost = h }
                 return s
             } catch {
                 failures.append(error)
+                log?.add("no connection via \(route.host ?? "search"): \(ChannelError.describe(error))")
                 if error as? ChannelError == .localNetworkDenied { throw error }   // no other host will do better
             }
         }
-        // "Not paired" says more than "no answer" from an address the Mac has left.
-        throw failures.first { $0 as? ChannelError == .unknownPeer } ?? failures.first ?? ChannelError.closed
+        // "Blocked" and "not paired" say more than "no answer" from an address the Mac has left.
+        for telling in [ChannelError.localNetworkDenied, .unknownPeer] where failures.contains(where: { $0 as? ChannelError == telling }) {
+            throw telling
+        }
+        throw failures.first ?? ChannelError.macNotFound
     }
 }

@@ -59,9 +59,9 @@ final class AppModel: ObservableObject {
         self.intelligence = IntelligenceEngine(repo: repo, profile: profile, deviceId: "my-whoop")
         let repoRef = repo
         self.alarms = AlarmController(history: { await repoRef.storeHandle() })
-        // Uploads from a paired iPhone land in the same store and take the same re-scoring path as Bluetooth data.
+        // Uploads from a paired iPhone land in the same store; they are scored when the phone asks for its scores.
         self.sync = MacSyncService(store: { await repoRef.storeHandle() },
-                                   onDataReceived: { [weak self] in self?.ble.onStoredDataChanged?() })
+                                   onDataReceived: { [weak self] in self?.phoneDataArrived() })
         // New strap data (offload / stored-data pull) → recompute scores, refresh caches, redraw screens.
         // When new strap data lands: show raw rows immediately, recompute scores, then refresh the UI again.
         ble.onStoredDataChanged = { [weak self] in
@@ -133,6 +133,7 @@ final class AppModel: ObservableObject {
             .sink { [weak self] _ in self?.alarms.syncDeviceAlarm() }.store(in: &hrCancellables)
 
         sync.applyCompanionMode = { [weak self] on in self?.ble.setCompanionMode(on); self?.alarms.dutyChanged() }
+        sync.onScoresWanted = { [weak self] in self?.scorePhoneData() }
         sync.onAlarmHistory = { [weak self] in self?.alarms.loadHistory() }
         sync.takeAlarms = { [weak self] share in
             guard let self, CompanionMode.isOn else { return AlarmShareReply(companion: false, alarms: [], ownsStrapSlot: false) }
@@ -202,6 +203,40 @@ final class AppModel: ObservableObject {
             if !intelligence.computing { ok = await intelligence.analyzeRecent() }
         }
         return ok
+    }
+
+    private var phoneScoring = false, phoneScoringRetryAt = Date.distantPast
+    private var phoneDebounce: Task<Void, Never>?
+
+    /// Show raw rows promptly. The phone asks for scores once it has sent everything (`onScoresWanted`); the timer covers one
+    /// that left before asking. It is longer than the pause between two uploads of one strap download.
+    private func phoneDataArrived() {
+        if Date().timeIntervalSince(lastDataVersionBump) > 2 { lastDataVersionBump = Date(); repo.dataVersion += 1 }
+        phoneDebounce?.cancel()
+        phoneDebounce = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.scorePhoneData()
+        }
+    }
+
+    /// Scores everything the phone has sent, uploads that arrive meanwhile included, then tells it the scores are ready. Runs
+    /// in its own task: a later upload must not cancel it half way.
+    private func scorePhoneData() {
+        guard !phoneScoring, sync.scoresPending, Date() >= phoneScoringRetryAt else { return }
+        phoneScoring = true
+        Task { @MainActor in
+            defer { phoneScoring = false }
+            while sync.scoresPending {
+                let count = sync.uploadCount
+                guard await scoreWhenFree() else { phoneScoringRetryAt = Date().addingTimeInterval(30); return }
+                await repo.refresh()
+                repo.dataVersion += 1
+                while refreshingSummaryDetails { try? await Task.sleep(nanoseconds: 200_000_000) }   // one that began before
+                await refreshSummaryDetails()
+                sync.markScored(through: count)
+            }
+        }
     }
 
     private static let syncLog = Logger(subsystem: "com.noopapp.noop", category: "sync")

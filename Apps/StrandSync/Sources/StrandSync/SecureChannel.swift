@@ -33,6 +33,8 @@ public enum ChannelError: Error, Equatable {
     case timedOut
     /// iOS refused local-network access (or the user has not answered its question yet).
     case localNetworkDenied
+    /// No Mac on this network answered as NOOP.
+    case macNotFound
 
     /// A short reason for a status line.
     public static func describe(_ error: Error) -> String {
@@ -42,6 +44,7 @@ public enum ChannelError: Error, Equatable {
         case .remote(let m): return m
         case .closed: return "connection closed"
         case .timedOut: return "the Mac stopped answering"
+        case .macNotFound: return "no Mac with NOOP answered on this network"
         case .localNetworkDenied:
             return "allow Local Network for NOOP when iOS asks, or in Settings ▸ Privacy & Security ▸ Local Network"
         default: return "\(c)"
@@ -75,16 +78,31 @@ enum Frame {
     /// Handshake messages are under 100 bytes; a stranger must not make us buffer more than this.
     static let maxHandshake = 1024
 
-    static func write(_ data: Data, to s: ByteStream) async throws {
+    /// Large records move in pieces of this size, so progress can be reported.
+    static let piece = 128 << 10
+
+    static func write(_ data: Data, to s: ByteStream, progress: ((Double) -> Void)? = nil) async throws {
         var len = UInt32(data.count).bigEndian
-        try await s.write(Data(bytes: &len, count: 4) + data)
+        let all = Data(bytes: &len, count: 4) + data
+        var at = 0
+        while at < all.count {
+            let end = min(at + piece, all.count)
+            try await s.write(all.subdata(in: at..<end))
+            at = end
+            progress?(Double(at) / Double(all.count))
+        }
     }
 
-    static func read(from s: ByteStream, max: Int = maxRecord) async throws -> Data {
+    static func read(from s: ByteStream, max: Int = maxRecord, progress: ((Double) -> Void)? = nil) async throws -> Data {
         let head = try await s.read(4)
         let n = Int(head.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).bigEndian })
         guard n <= max else { throw ChannelError.recordTooLarge(n) }
-        return n == 0 ? Data() : try await s.read(n)
+        var out = Data(capacity: n)
+        while out.count < n {
+            out += try await s.read(min(piece, n - out.count))
+            progress?(Double(out.count) / Double(n))
+        }
+        return out
     }
 }
 
@@ -127,14 +145,14 @@ public final class SecureSession {
         return try ChaChaPoly.Nonce(data: Data(count: 4) + Data(bytes: &be, count: 8))
     }
 
-    func send(_ type: RecordType, _ body: Data = Data()) async throws {
+    func send(_ type: RecordType, _ body: Data = Data(), progress: ((Double) -> Void)? = nil) async throws {
         let box = try ChaChaPoly.seal(Data([type.rawValue]) + body, using: sendKey, nonce: Self.nonce(sent))
         sent += 1
-        try await Frame.write(box.combined, to: stream)
+        try await Frame.write(box.combined, to: stream, progress: progress)
     }
 
-    func receive(max: Int = Frame.maxRecord) async throws -> (RecordType, Data) {
-        let frame = try await Frame.read(from: stream, max: max)
+    func receive(max: Int = Frame.maxRecord, progress: ((Double) -> Void)? = nil) async throws -> (RecordType, Data) {
+        let frame = try await Frame.read(from: stream, max: max, progress: progress)
         let plain: Data
         do {
             let box = try ChaChaPoly.SealedBox(combined: frame)

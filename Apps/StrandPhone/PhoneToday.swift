@@ -113,7 +113,7 @@ struct PhoneTodayPage: View {
 private struct PhonePullToSync: ViewModifier {
     @EnvironmentObject private var sync: PhoneSyncModel
     func body(content: Content) -> some View {
-        content.refreshable { if !sync.macs.isEmpty { await sync.syncNow() } }
+        content.refreshable { if !sync.macs.isEmpty { await sync.refresh() } }
     }
 }
 
@@ -197,10 +197,12 @@ private extension PhoneSyncModel {
     /// The sync card shows while there is something to do or know: not paired, syncing, a failed try, data waiting for
     /// the Mac, possibly missing data or a nearly full iPhone.
     var needsAttention: Bool {
-        if macs.isEmpty || busy || syncError != nil || lowOnSpace { return true }
+        if macs.isEmpty || busy || strapDownloading || syncError != nil || lowOnSpace { return true }
         if let lost = storage?.possiblyLost, !lost.isEmpty { return true }
         return PhoneFormat.waiting(pending) != nil
     }
+    /// The bars show while data moves, not while NOOP only looks for a Mac that didn't answer.
+    var showsProgress: Bool { !macs.isEmpty && ((busy && !retrying) || strapDownloading) }
     var lowOnSpace: Bool { freeBytes.map { $0 < Self.lowSpaceBytes } ?? false }
 
     var detail: String {
@@ -208,9 +210,9 @@ private extension PhoneSyncModel {
         if macs.isEmpty { return "Pair to get your scores" }
         if let lost = storage?.possiblyLost, !lost.isEmpty { return "Some data may be missing on your Mac — see Settings" }
         var parts: [String] = []
-        if syncError != nil, !busy { parts.append("Last try failed — see Settings") }
+        if syncError != nil { parts.append(retrying || !busy ? "Sync didn't finish; NOOP tries again by itself. Details in Settings" : "Syncing") }
         if let last = lastSync { parts.append("Synced \(PhoneFormat.when(last))") }
-        if let w = PhoneFormat.waiting(pending) { parts.append("\(w) waiting") }
+        if syncError == nil, pending.rows > 0 { parts.append("New data for your Mac") }
         return parts.isEmpty ? "Pull down or tap Sync" : parts.joined(separator: " · ")
     }
 }
@@ -221,26 +223,58 @@ private struct PhoneSyncCard: View {
 
     var body: some View {
         if sync.needsAttention {
-            HStack(spacing: 12) {
-                Image(systemName: sync.syncError != nil && !sync.busy ? "exclamationmark.triangle.fill" : "laptopcomputer")
-                    .font(.callout.weight(.semibold)).foregroundStyle(StrandPalette.accentInk).frame(width: 26)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(sync.macs.first?.name ?? "Not paired with a Mac").font(.subheadline.weight(.semibold))
-                        .foregroundStyle(StrandPalette.textPrimary).lineLimit(2)
-                    Text(sync.detail).font(.footnote).foregroundStyle(StrandPalette.textSecondary).lineLimit(2)
-                }
-                Spacer(minLength: 8)
-                if sync.busy {
-                    ProgressView().accessibilityLabel("Syncing")
-                } else {
-                    Button(sync.macs.isEmpty ? "Pair" : "Sync") {
-                        if sync.macs.isEmpty { nav.sheet = .settings } else { Task { await sync.syncNow() } }
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    Image(systemName: sync.syncError != nil && !sync.showsProgress ? "exclamationmark.triangle.fill" : "laptopcomputer")
+                        .font(.callout.weight(.semibold)).foregroundStyle(StrandPalette.accentInk).frame(width: 26)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(sync.macs.first?.name ?? "Not paired with a Mac").font(.subheadline.weight(.semibold))
+                            .foregroundStyle(StrandPalette.textPrimary).lineLimit(2)
+                        if !sync.showsProgress || sync.lowOnSpace {
+                            Text(sync.detail).font(.footnote).foregroundStyle(StrandPalette.textSecondary).lineLimit(3)
+                        }
                     }
-                    .buttonStyle(.borderedProminent).tint(StrandPalette.accent)
+                    Spacer(minLength: 8)
+                    if sync.busy, sync.retrying {
+                        ProgressView().accessibilityLabel("Looking for your Mac")
+                    } else if !sync.showsProgress {
+                        Button(sync.macs.isEmpty ? "Pair" : "Sync") {
+                            if sync.macs.isEmpty { nav.sheet = .settings } else { Task { await sync.refresh() } }
+                        }
+                        .buttonStyle(.borderedProminent).tint(StrandPalette.accent)
+                    }
+                }
+                if sync.showsProgress {
+                    PhoneSyncBar(title: "Sending to your Mac", symbol: "arrow.up", fraction: sync.progress.sending)
+                    PhoneSyncBar(title: sync.progress.source == .strap ? "Receiving from your strap"
+                                    : sync.waitingForScores ? "Receiving scores · your Mac is working them out" : "Receiving scores",
+                                 symbol: "arrow.down", fraction: sync.progress.receiving)
                 }
             }
             .phoneCard(padding: 14)
         }
+    }
+}
+
+/// One direction of a sync: a label over a plain bar.
+private struct PhoneSyncBar: View {
+    let title: String, symbol: String, fraction: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: symbol).font(.footnote).foregroundStyle(StrandPalette.textSecondary)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(StrandPalette.textTertiary.opacity(0.25))
+                    Capsule().fill(StrandPalette.accent).frame(width: g.size.width * fraction)
+                }
+            }
+            .frame(height: 6)
+            .animation(.easeOut(duration: 0.3), value: fraction)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue("\(Int(fraction * 100)) percent")
     }
 }
 
@@ -254,7 +288,7 @@ private struct PhoneSyncFooter: View {
                 Text([sync.macs.first?.name, sync.lastSync.map { "Synced \(PhoneFormat.when($0))" }].compactMap { $0 }.joined(separator: " · "))
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                Button("Sync") { Task { await sync.syncNow() } }.fontWeight(.semibold).foregroundStyle(StrandPalette.accentInk)
+                Button("Sync") { Task { await sync.refresh() } }.fontWeight(.semibold).foregroundStyle(StrandPalette.accentInk)
                     .frame(minWidth: 44, minHeight: 44)
             }
             .font(.footnote).foregroundStyle(StrandPalette.textSecondary)

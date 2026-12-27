@@ -49,6 +49,9 @@ targets:
         LSMinimumSystemVersion: "13.0"
         LSApplicationCategoryType: public.app-category.healthcare-fitness
         NSBluetoothAlwaysUsageDescription: "NOOP connects directly to your WHOOP strap over Bluetooth to read heart rate, R-R intervals, battery, and sensor data locally on your Mac. Nothing leaves your device."
+        NSLocalNetworkUsageDescription: "NOOP lets your paired iPhone find this Mac on your network and send it your strap data. Nothing goes to the internet."
+        # MacDiscovery.serviceType
+        NSBonjourServices: [_noop-sync._tcp]
     entitlements:
       path: Apps/Strand/Resources/Strand.entitlements
       properties:
@@ -101,6 +104,8 @@ targets:
         UIBackgroundModes: [bluetooth-central]
         NSBluetoothAlwaysUsageDescription: "NOOP connects directly to your WHOOP strap over Bluetooth to download its data, ring your alarms and change its settings. Data stays on this iPhone only until your Mac has it."
         NSLocalNetworkUsageDescription: "NOOP sends your strap data to your own Mac on this network and gets your scores back. Nothing goes to the internet."
+        # MacDiscovery.serviceType
+        NSBonjourServices: [_noop-sync._tcp]
     settings:
       base:
         # Apple registers an ID to one team only: set your own NOOP_PHONE_BUNDLE_ID in Local.xcconfig.
