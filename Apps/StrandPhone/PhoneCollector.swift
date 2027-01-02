@@ -76,11 +76,14 @@ final class PhoneCollector: ObservableObject {
 
     var statusLine: String {
         guard active else { return "Not connected to this iPhone" }
-        if live.historyBusy { return "Downloading from your strap…" }
+        if live.historyBusy {
+            let f = facts
+            return "Downloading from your strap, \(Int(f.downloaded * 100))%" + (f.charging ? " · charging" : "")
+        }
         if live.bluetoothDeniedBySystem { return "Bluetooth isn't allowed for NOOP" }
         if live.pairingStale { return "Pairing needs a reset" }
         if live.connected {
-            var parts = ["Connected"]
+            var parts = [facts.charging ? "Charging" : "Connected"]
             if let b = live.batteryPct { parts.append("battery \(Int(b.rounded()))%") }
             return parts.joined(separator: " · ")
         }

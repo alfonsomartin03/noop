@@ -1,6 +1,7 @@
 import Foundation
 
-/// The two bars the phone shows while it syncs. Each only moves forward within a run.
+/// How far a sync is: the strap's download is the ring around the watch icon, the Mac's part (`mac`) the line at the top of
+/// Today. Each only moves forward within a run.
 public struct SyncProgress: Equatable, Sendable {
     public enum Source: Sendable { case strap, mac }
 
@@ -9,6 +10,10 @@ public struct SyncProgress: Equatable, Sendable {
     /// 0…1 of what arrives from `source`.
     public private(set) var receiving = 0.0
     public private(set) var source = Source.mac
+
+    /// 0…1 of the exchange with the Mac: sending is its first half, the Mac's results the second. Those come after a strap
+    /// download, so the line never steps back when the source changes.
+    public var mac: Double { (sending + (source == .mac ? receiving : 0)) / 2 }
 
     public init() {}
 

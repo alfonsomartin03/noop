@@ -56,4 +56,16 @@ final class AutoSyncTests: XCTestCase {
         p.sent(1); p.received(.nan, from: .mac); p.received(7, from: .mac)
         XCTAssertEqual(p.sending, 1); XCTAssertEqual(p.receiving, 1)
     }
+
+    func testTheMacsPartIsOneLineThatNeverStepsBack() {
+        var p = SyncProgress()
+        p.received(0, from: .strap); p.received(0.9, from: .strap)
+        XCTAssertEqual(p.mac, 0, "the strap's download isn't the Mac's progress")
+        p.sent(1)
+        XCTAssertEqual(p.mac, 0.5)
+        p.received(0, from: .mac)
+        XCTAssertEqual(p.mac, 0.5, "the Mac's results start")
+        p.received(1, from: .mac)
+        XCTAssertEqual(p.mac, 1)
+    }
 }

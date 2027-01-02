@@ -11,9 +11,11 @@ import WhoopStore
 /// `-noop.demo.back n` a day n days ago, `-noop.demo.empty YES` an iPhone without scores.
 /// `-noop.demo.moment morning|day|evening|night` stands at 7:20, 14:30, 21:00 or 0:30 of the present day (curves still end their
 /// axis at the real time), with an alarm unless `-noop.demo.alarm none|ringing|stopped|phone|strapless` says otherwise.
+/// `-noop.demo.sync 0…1` shows a sync with the Mac that far along.
 /// `-noop.demo.ask YES` adds a workout without a type that ended 40 minutes ago.
 enum PhoneDemo {
     static var on: Bool { UserDefaults.standard.bool(forKey: "noop.demo") }
+    static var syncLine: Double? { on ? text("sync").flatMap(Double.init) : nil }
 
     private static func text(_ key: String) -> String? { UserDefaults.standard.string(forKey: "noop.demo.\(key)") }
 
