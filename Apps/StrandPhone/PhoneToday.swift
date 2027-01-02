@@ -502,9 +502,11 @@ private struct PhoneSyncFooter: View {
     @EnvironmentObject private var nav: PhoneNav
     var body: some View {
         PhoneQuietLine(symbol: "laptopcomputer", text: sync.quietLine) {
-            Button { if sync.macs.isEmpty { nav.sheet = .mac } else { Task { await sync.refresh() } } } label: {
-                Text(sync.macs.isEmpty ? "Pair" : "Sync").fontWeight(.semibold).foregroundStyle(StrandPalette.accentInk)
-                    .frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(Rectangle())
+            if !sync.macBusy {
+                Button { if sync.macs.isEmpty { nav.sheet = .mac } else { Task { await sync.refresh() } } } label: {
+                    Text(sync.macs.isEmpty ? "Pair" : "Sync").fontWeight(.semibold).foregroundStyle(StrandPalette.accentInk)
+                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(Rectangle())
+                }
             }
         }
     }
