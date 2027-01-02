@@ -9,6 +9,8 @@ struct PhoneStrapFacts {
     /// This iPhone had a strap before.
     var known = false
     var battery: Double?, charging = false, lastDownload: Date?
+    /// 0…1 of the strap's history while it downloads.
+    var downloaded = 0.0
 
     var ready: Bool { active && connected && bonded }
 
@@ -26,20 +28,23 @@ extension PhoneCollector {
         return PhoneStrapFacts(active: active, connected: live.connected, bonded: live.bonded, denied: live.bluetoothDeniedBySystem,
                                pairingLost: live.pairingStale, stuck: live.strapNeedsReboot, downloading: live.historyBusy,
                                known: live.deviceInfo != nil || live.lastSyncedAt != nil,
-                               battery: live.batteryPct, charging: live.battery?.charging == true,
-                               lastDownload: live.lastSyncedAt.map { Date(timeIntervalSince1970: $0) })
+                               battery: live.batteryPct, charging: live.connected && live.charging.charging(now: Date()) == .yes,
+                               lastDownload: live.lastSyncedAt.map { Date(timeIntervalSince1970: $0) },
+                               downloaded: live.syncSession?.fraction ?? 0)
     }
 }
 
 #if DEBUG
 private extension PhoneStrapFacts {
-    /// `-noop.demo.strap ready|low|away|finding|pairing|denied|lost|stuck`; without it no strap is set up.
+    /// `-noop.demo.strap ready|low|charging|downloading|away|finding|pairing|denied|lost|stuck`; without it no strap is set up.
     static var demo: PhoneStrapFacts {
         let kind = UserDefaults.standard.string(forKey: "noop.demo.strap") ?? ""
         guard !kind.isEmpty else { return .init() }
         var f = PhoneStrapFacts(active: true, connected: true, bonded: true, known: true, battery: 78, lastDownload: Date().addingTimeInterval(-600))
         switch kind {
         case "low": f.battery = 9
+        case "charging": f.charging = true
+        case "downloading": f.downloading = true; f.downloaded = 0.6
         case "away": f.connected = false
         case "finding": f.connected = false; f.known = false; f.battery = nil; f.lastDownload = nil
         case "pairing": f.bonded = false
@@ -52,6 +57,36 @@ private extension PhoneStrapFacts {
     }
 }
 #endif
+
+/// The connected strap as a small watch: a solid green one with a bolt charges, an amber one is nearly empty, and a
+/// ring runs around it only while its history downloads. The ring's space is always there, so nothing moves.
+struct PhoneStrapGlyph: View {
+    let facts: PhoneStrapFacts
+    let size: CGFloat
+
+    var body: some View {
+        let low = !facts.charging && (facts.battery ?? 100) <= StrapSituation.lowBatteryPercent
+        let tint = facts.charging ? StrandPalette.statusPositiveInk : low ? StrandPalette.statusWarningInk : StrandPalette.textPrimary
+        ZStack {
+            if facts.downloading {
+                let line = max(2, size * 0.13)
+                Circle().stroke(StrandPalette.textTertiary.opacity(0.25), lineWidth: line)
+                // A sliver from the start, so the ring is seen to begin.
+                Circle().trim(from: 0, to: max(0.04, min(1, facts.downloaded)))
+                    .stroke(StrandPalette.accent, style: StrokeStyle(lineWidth: line, lineCap: .round)).rotationEffect(.degrees(-90))
+                    .animation(StrandMotion.respecting(.easeOut(duration: 0.3)), value: facts.downloaded)
+            }
+            Image(systemName: "applewatch").font(.system(size: size, weight: .semibold))
+                .symbolRenderingMode(.palette).foregroundStyle(tint, facts.charging ? tint : tint.opacity(0.15))
+            if facts.charging {
+                Image(systemName: "bolt.fill").font(.system(size: size * 0.55, weight: .black)).foregroundStyle(StrandPalette.surfaceRaised)
+            }
+        }
+        .frame(width: size * 1.9, height: size * 1.9)
+        .animation(StrandMotion.respecting(.easeOut(duration: 0.25)), value: facts.downloading)
+        .accessibilityHidden(true)
+    }
+}
 
 /// What the strap link is doing, and the one thing to do about it.
 struct PhoneStrapStatus: View {
@@ -69,7 +104,12 @@ struct PhoneStrapStatus: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Image(systemName: symbol(s)).font(.system(size: icon, weight: .semibold)).foregroundStyle(tint(s))
+                    if s == .ready {
+                        PhoneStrapGlyph(facts: f, size: icon)
+                            .padding(.leading, f.downloading ? 0 : -icon * 0.5)   // without the ring, the watch lines up with the text
+                    } else {
+                        Image(systemName: symbol(s)).font(.system(size: icon, weight: .semibold)).foregroundStyle(tint(s))
+                    }
                     if s == .finding || s == .pairing { Spacer(); ProgressView() }
                 }
                 .accessibilityHidden(true)
@@ -119,7 +159,7 @@ struct PhoneStrapStatus: View {
 
     private func symbol(_ s: StrapSituation) -> String {
         switch s {
-        case .ready: "applewatch.radiowaves.left.and.right"
+        case .ready: "applewatch"
         case .lowBattery: "battery.25percent"
         case .bluetoothDenied, .bluetoothOff, .pairingLost, .stuck: "exclamationmark.triangle.fill"
         case .finding, .pairing: "dot.radiowaves.left.and.right"
@@ -143,7 +183,7 @@ struct PhoneStrapStatus: View {
         case .pairing: "Pairing…"
         case .stuck: "No new data"
         case .lowBattery: "Charge your strap"
-        case .ready: f.downloading ? "Connected, downloading…" : "Connected"
+        case .ready: f.downloading ? "Connected, downloading…" : f.charging ? "Charging" : "Connected"
         }
     }
 
@@ -253,7 +293,7 @@ struct PhoneStrapPage: View {
                                  : "Available once the strap is connected.")
                 }
                 Section {
-                    if let b = f.battery { LabeledContent("Battery", value: "\(PhoneFormat.whole(b))%") }
+                    if let b = f.battery { LabeledContent("Battery", value: "\(PhoneFormat.whole(b))%\(f.charging ? ", charging" : "")") }
                     if let v = live.deviceInfo?.firmware { LabeledContent("Firmware", value: v) }
                     NavigationLink("Battery alerts") { PhoneNotificationsPage() }
                     Button("Stop using this iPhone", role: .destructive) { confirmStop = true }

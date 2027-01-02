@@ -35,6 +35,7 @@ struct PhoneTodayPage: View {
             .background(alignment: .top) { PhoneTodayWatcher(facts: known(f, isNow, untyped), arrange: arrange) }
         }
         .holdsOrder(hold)
+        .overlay(alignment: .top) { PhoneSyncLine() }
         .background(PhoneBackdrop(tint: f.values["recovery"].map { StrandPalette.recoveryColor($0) } ?? StrandPalette.accent))
         .modifier(PhonePullToSync())
         .sheet(item: $naming) { PhoneWorkoutPage(workout: $0.workout, facts: nav.facts.facts($0.day, board, profile)) }
@@ -207,27 +208,33 @@ extension PhoneCollector {
     var needsHelp: Bool { active && (live.bluetoothDeniedBySystem || live.pairingStale) }
 }
 
-/// The strap's connection and battery in a small button.
+/// The strap's connection, battery, charging and download in a small button.
 private struct PhoneStrapChip: View {
     @EnvironmentObject private var collector: PhoneCollector
     /// Says "Connect" while no strap is set up; false where the page already has that button.
     let offersConnect: Bool
     let open: () -> Void
+    @ScaledMetric(relativeTo: .footnote) private var glyph: CGFloat = 18
 
     var body: some View {
-        let on = collector.live.connected, battery = on ? collector.live.batteryPct : nil
+        let f = collector.facts, battery = f.connected ? f.battery : nil
         Button(action: open) {
-            HStack(spacing: 5) {
-                Image(systemName: on ? "applewatch.radiowaves.left.and.right" : "applewatch.slash")
-                    .foregroundStyle(on ? StrandPalette.statusPositiveInk : collector.needsHelp ? StrandPalette.statusWarningInk : StrandPalette.textSecondary)
+            HStack(spacing: 4) {
+                if f.connected {
+                    PhoneStrapGlyph(facts: f, size: glyph)
+                } else {
+                    Image(systemName: "applewatch.slash")
+                        .foregroundStyle(collector.needsHelp ? StrandPalette.statusWarningInk : StrandPalette.textSecondary)
+                }
                 if let battery {
-                    Text("\(Int(battery.rounded()))%").monospacedDigit().foregroundStyle(StrandPalette.textPrimary)
-                } else if offersConnect, !collector.active {
+                    Text("\(Int(battery.rounded()))%").monospacedDigit().foregroundStyle(f.charging ? StrandPalette.statusPositiveInk : StrandPalette.textPrimary)
+                } else if offersConnect, !f.active {
                     Text("Connect").foregroundStyle(StrandPalette.accentInk)
                 }
             }
             .font(.footnote.weight(.semibold)).lineLimit(1).fixedSize()
-            .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
+            // The glyph brings its own space for the ring.
+            .padding(.leading, f.connected ? 6 : 12).padding(.trailing, 12).frame(minWidth: 44, minHeight: 44)
             .background(StrandPalette.surfaceRaised, in: Capsule())
         }
         .buttonStyle(.plain)
@@ -394,8 +401,19 @@ extension PhoneSyncModel {
 }
 
 private extension PhoneSyncModel {
-    /// The bars show while data moves, not while NOOP only looks for a Mac that didn't answer.
-    var showsProgress: Bool { strapDownloading || (!macs.isEmpty && busy && !retrying && !macAway) }
+    /// Data moves to or from the Mac; not while NOOP only looks for one that didn't answer.
+    var macBusy: Bool {
+        #if DEBUG
+        if PhoneDemo.syncLine != nil { return true }
+        #endif
+        return !macs.isEmpty && !retrying && !macAway && (busy || strapDownloading)
+    }
+    var macFraction: Double {
+        #if DEBUG
+        if let f = PhoneDemo.syncLine { return f }
+        #endif
+        return progress.mac
+    }
     var lowOnSpace: Bool { freeBytes.map { $0 < Self.lowSpaceBytes } ?? false }
 
     var detail: String {
@@ -410,16 +428,17 @@ private extension PhoneSyncModel {
 
     var quietLine: String {
         guard let mac = macs.first else { return "Not paired with a Mac" }
+        if macBusy { return "Syncing with \(mac.name)…" }
         if macAway { return "\(mac.name) is away · your data waits here" }
         return [mac.name, lastSync.map { "Synced \(PhoneFormat.when($0))" }].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
-/// The end of the page: one quiet line, or a card while data moves or something is wrong.
+/// The end of the page: one quiet line, or a card while something is wrong. Progress is the line at the top.
 private struct PhoneSyncStatus: View {
     @EnvironmentObject private var sync: PhoneSyncModel
     var body: some View {
-        if sync.needsHelp || sync.showsProgress { PhoneSyncCard() } else { PhoneSyncFooter() }
+        if sync.needsHelp { PhoneSyncCard() } else { PhoneSyncFooter() }
     }
 }
 
@@ -432,19 +451,17 @@ private struct PhoneSyncCard: View {
         let row = typeSize.phoneStacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
         VStack(alignment: .leading, spacing: 12) {
             row {
-                Image(systemName: !sync.showsProgress ? "exclamationmark.triangle.fill" : sync.macs.isEmpty ? "iphone" : "laptopcomputer")
+                Image(systemName: "exclamationmark.triangle.fill")
                     .font(.callout.weight(.semibold)).foregroundStyle(StrandPalette.accentInk).frame(minWidth: 26)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(sync.macs.first?.name ?? "This iPhone").font(.subheadline.weight(.semibold))
                         .foregroundStyle(StrandPalette.textPrimary).lineLimit(2)
-                    if !sync.showsProgress || sync.lowOnSpace {
-                        Text(sync.detail).font(.footnote).foregroundStyle(StrandPalette.textSecondary)
-                    }
+                    Text(sync.detail).font(.footnote).foregroundStyle(StrandPalette.textSecondary)
                 }
                 if !typeSize.phoneStacks { Spacer(minLength: 8) }
                 if sync.busy, sync.retrying {
                     ProgressView().accessibilityLabel("Looking for your Mac")
-                } else if !sync.showsProgress {
+                } else if !sync.macBusy {
                     Button(sync.macs.isEmpty ? "Pair" : sync.syncError != nil ? "Details" : "Sync") {
                         if sync.macs.isEmpty { nav.sheet = .mac } else if sync.syncError != nil { nav.sheet = .diagnostics }
                         else { Task { await sync.refresh() } }
@@ -452,35 +469,30 @@ private struct PhoneSyncCard: View {
                     .buttonStyle(.bordered).tint(StrandPalette.accentInk)
                 }
             }
-            if sync.showsProgress {
-                if !sync.macs.isEmpty, !sync.macAway { PhoneSyncBar(title: "Sending to your Mac", symbol: "arrow.up", fraction: sync.progress.sending) }
-                PhoneSyncBar(title: sync.progress.source == .strap ? "Receiving from your strap" : "Receiving from your Mac",
-                             symbol: "arrow.down", fraction: sync.progress.receiving)
-            }
         }
         .phoneCard(padding: 14)
     }
 }
 
-/// One direction of a sync: a label over a plain bar.
-private struct PhoneSyncBar: View {
-    let title: String, symbol: String, fraction: Double
+/// A thin line along the top of Today, only while data moves to or from the Mac. It lies over the page and moves nothing.
+private struct PhoneSyncLine: View {
+    @EnvironmentObject private var sync: PhoneSyncModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(title, systemImage: symbol).font(.footnote).foregroundStyle(StrandPalette.textSecondary)
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(StrandPalette.textTertiary.opacity(0.25))
-                    Capsule().fill(StrandPalette.accent).frame(width: g.size.width * fraction)
+        let on = sync.macBusy, fraction = sync.macFraction
+        ZStack {
+            if on {
+                GeometryReader { g in
+                    Rectangle().fill(StrandPalette.accent).frame(width: g.size.width * max(0.02, fraction))
+                        .animation(StrandMotion.respecting(.easeOut(duration: 0.3)), value: fraction)
                 }
+                .transition(.opacity)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Syncing with your Mac").accessibilityValue("\(Int(fraction * 100)) percent")
             }
-            .frame(height: 6)
-            .animation(.easeOut(duration: 0.3), value: fraction)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityValue("\(Int(fraction * 100)) percent")
+        .frame(height: 2).allowsHitTesting(false)
+        .animation(StrandMotion.respecting(.easeOut(duration: 0.3)), value: on)
     }
 }
 

@@ -91,7 +91,7 @@ private struct StrapLine: View {
         case .pairing: "Pairing…"
         case .stuck: "No new data"
         case .lowBattery: "Charge it\(battery)"
-        case .ready: "Connected\(battery)"
+        case .ready: "\(f.charging ? "Charging" : "Connected")\(battery)"
         }
         SettingsLine(page: .strap, title: "Strap", symbol: "applewatch", tint: StrandPalette.accent, status: text, warns: s.needsUser)
     }

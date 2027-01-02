@@ -80,7 +80,7 @@ final class PhoneCollector: ObservableObject {
         if live.bluetoothDeniedBySystem { return "Bluetooth isn't allowed for NOOP" }
         if live.pairingStale { return "Pairing needs a reset" }
         if live.connected {
-            var parts = ["Connected"]
+            var parts = [facts.charging ? "Charging" : "Connected"]
             if let b = live.batteryPct { parts.append("battery \(Int(b.rounded()))%") }
             return parts.joined(separator: " · ")
         }
